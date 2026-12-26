@@ -40,9 +40,12 @@ jest.mock('../utils/delete-workspace', () => ({
 }));
 
 jest.mock('../services/request-logs', () => ({
-  requestLogs: { removeWorkspace: jest.fn(async () => {}) }
+  requestLogs: { removeWorkspace: jest.fn(async () => {}), timeline: { clearCollection: jest.fn(async () => {}) } }
 }));
-jest.mock('./sqlite', () => ({ notifyRequestLogsChanged: jest.fn() }));
+jest.mock('./sqlite', () => ({
+  notifyRequestLogsChanged: jest.fn(),
+  updateStoredTimeline: jest.fn((_mainWindow, update) => update(require('../services/request-logs').requestLogs.timeline))
+}));
 
 const registerWorkspaceIpc = require('./workspace');
 const { removeRecentCollections } = require('../app/recent-collections');
@@ -50,6 +53,7 @@ const { deleteWorkspaceFolder } = require('../utils/delete-workspace');
 const { requestLogs } = require('../services/request-logs');
 const { notifyRequestLogsChanged } = require('./sqlite');
 const { getWorkspaceUid } = require('../utils/workspace-config');
+const { generateUidBasedOnHash } = require('../utils/common');
 
 describe('IPC workspace handlers', () => {
   let mainWindow;
@@ -125,6 +129,18 @@ describe('IPC workspace handlers', () => {
 
       expect(fs.existsSync(ordersCollection)).toBe(true);
       expect(removeRecentCollections).not.toHaveBeenCalled();
+    });
+
+    it('clears the stored timeline of a collection no open workspace lists any more', async () => {
+      await removeCollectionFromWorkspaceHandler({}, 'team-uid', workspacePath, ordersCollection);
+
+      expect(requestLogs.timeline.clearCollection).toHaveBeenCalledWith(generateUidBasedOnHash(ordersCollection));
+    });
+
+    it('clears the stored timeline of a collection whose files it deletes', async () => {
+      await removeCollectionFromWorkspaceHandler({}, 'team-uid', workspacePath, ordersCollection, { deleteFiles: true });
+
+      expect(requestLogs.timeline.clearCollection).toHaveBeenCalledWith(generateUidBasedOnHash(ordersCollection));
     });
   });
 });

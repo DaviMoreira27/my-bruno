@@ -16,7 +16,8 @@ const { resolveLastOpenedWorkspacePaths } = require('../utils/workspace-startup'
 const { removeRecentCollections } = require('../app/recent-collections');
 const { isWorkspaceZip } = require('../utils/workspace-detection');
 const { requestLogs } = require('../services/request-logs');
-const { notifyRequestLogsChanged } = require('./sqlite');
+const { notifyRequestLogsChanged, updateStoredTimeline } = require('./sqlite');
+const { generateUidBasedOnHash } = require('../utils/common');
 
 const {
   createWorkspaceConfig,
@@ -292,7 +293,6 @@ const registerWorkspaceIpc = (mainWindow, workspaceWatcher, terminalManager) => 
   // uid — otherwise re-adding the same folder later resurfaces a stale mount/config/uid
   // cache instead of loading it fresh.
   const detachCollection = async (collectionPath, { shouldClearFileIndex = () => true } = {}) => {
-    const { generateUidBasedOnHash } = require('../utils/common');
     const collectionUid = generateUidBasedOnHash(collectionPath);
     const collectionWatcher = require('../app/collection-watcher');
     collectionWatcher.removeWatcher(collectionPath, mainWindow, collectionUid);
@@ -627,9 +627,14 @@ const registerWorkspaceIpc = (mainWindow, workspaceWatcher, terminalManager) => 
       const { deleteFiles = false } = options;
       const result = await removeCollectionFromWorkspace(workspacePath, collectionPath);
 
+      const isForgotten = () => deleteFiles || !isCollectionInAnyOpenWorkspace(collectionPath);
+
       if (result.removedCollection) {
         await detachCollection(collectionPath, {
-          shouldClearFileIndex: () => deleteFiles || !isCollectionInAnyOpenWorkspace(collectionPath)
+          shouldClearFileIndex: isForgotten
+        });
+        await updateStoredTimeline(mainWindow, async (timeline) => {
+          if (isForgotten()) await timeline.clearCollection(generateUidBasedOnHash(collectionPath));
         });
       }
 

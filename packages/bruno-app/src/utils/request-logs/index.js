@@ -35,6 +35,9 @@ export const getRequestLog = (requestUid, { maxPreviewSizeMB } = {}) => {
 // The longest page bruno-electron's ipc/sqlite.js (MAX_PAGE_LENGTH) accepts.
 export const REQUEST_LOGS_PAGE_LENGTH = 200;
 
+// How many entries bruno-electron's services/request-logs (MAX_ENTRIES_PER_ITEM) keeps for a request.
+export const TIMELINE_ENTRIES_PER_REQUEST = 100;
+
 const toRunParams = ({ workspaceUid, collectionUid, iterationIndex }) => ({
   workspace_uid: workspaceUid,
   collection_uid: collectionUid,

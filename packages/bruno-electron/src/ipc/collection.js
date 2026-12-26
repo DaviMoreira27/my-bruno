@@ -70,6 +70,7 @@ const { generateUidBasedOnHash, stringifyJson, safeStringifyJSON, safeParseJSON 
 const { isValidNpmPackageName, runNpmInstall } = require('../utils/install-packages');
 const { waitForShellEnv } = require('../store/shell-env-state');
 const { moveRequestUid, deleteRequestUid, syncExampleUidsCache } = require('../cache/requestUids');
+const { updateStoredTimeline } = require('./sqlite');
 const { deleteCookiesForDomain, getDomainsWithCookies, addCookieForDomain, modifyCookieForDomain, parseCookieString, createCookieString, deleteCookie } = require('../utils/cookies');
 const EnvironmentSecretsStore = require('../store/env-secrets');
 const CollectionSecurityStore = require('../store/collection-security');
@@ -397,6 +398,7 @@ const registerRendererEventHandlers = (mainWindow, watcher) => {
           const oldFilePath = newFilePath.replace(newPath, collectionPath);
           moveRequestUid(oldFilePath, newFilePath);
         }
+        await updateStoredTimeline(mainWindow, (timeline) => timeline.moveItemsToCollection(movedRequestFiles, generateUidBasedOnHash(newPath)));
       } catch (error) {
         console.error('Error remapping request uids after move:', error);
       }
@@ -425,6 +427,7 @@ const registerRendererEventHandlers = (mainWindow, watcher) => {
             const movedFilePath = restoredFilePath.replace(collectionPath, newPath);
             moveRequestUid(movedFilePath, restoredFilePath);
           }
+          await updateStoredTimeline(mainWindow, (timeline) => timeline.moveItemsToCollection(restoredRequestFiles, collectionUid));
         } catch (rollbackError) {
           console.error('Failed to roll back collection move:', rollbackError);
         }
@@ -1164,6 +1167,11 @@ const registerRendererEventHandlers = (mainWindow, watcher) => {
   ipcMain.handle('renderer:rename-item-filename', async (event, { oldPath, newPath, newName, newFilename, collectionPathname }) => {
     const tempDir = path.join(os.tmpdir(), `temp-folder-${Date.now()}`);
     const isWindowsOSAndNotWSLPathAndItemHasSubDirectories = isDirectory(oldPath) && isWindowsOS() && !isWSLPath(oldPath) && hasSubDirectories(oldPath);
+    const movedPaths = [];
+    const moveUid = (from, to) => {
+      moveRequestUid(from, to);
+      movedPaths.push([from, to]);
+    };
     try {
       validatePathIsInsideCollection(oldPath);
       validatePathIsInsideCollection(newPath);
@@ -1203,13 +1211,13 @@ const registerRendererEventHandlers = (mainWindow, watcher) => {
 
         for (const requestFile of requestFilesAtSource) {
           const newRequestFilePath = requestFile.replace(oldPath, newPath);
-          moveRequestUid(requestFile, newRequestFilePath);
+          moveUid(requestFile, newRequestFilePath);
         }
         // Preserve the folder's uid across the rename. Otherwise, the watcher's
         // addDir event creates a new uid for the renamed path, resulting in a
         // duplicate folder in the sidebar. This is especially relevant for
         // case-only renames on case-insensitive filesystems.
-        moveRequestUid(oldPath, newPath);
+        moveUid(oldPath, newPath);
 
         /**
          * If it is windows OS
@@ -1240,7 +1248,7 @@ const registerRendererEventHandlers = (mainWindow, watcher) => {
       const data = await fs.promises.readFile(oldPath, 'utf8'); // Use async read
       const jsonData = parseRequest(data, { format });
       jsonData.name = newName;
-      moveRequestUid(oldPath, newPath);
+      moveUid(oldPath, newPath);
 
       const content = stringifyRequest(jsonData, { format });
       await fs.promises.unlink(oldPath);
@@ -1259,6 +1267,11 @@ const registerRendererEventHandlers = (mainWindow, watcher) => {
             console.error('Failed to restore data to the old path:', err);
           }
         }
+      }
+
+      // The item is still at its old path, so its uid and stored timeline go back there.
+      if (fs.existsSync(oldPath)) {
+        movedPaths.forEach(([from, to]) => moveRequestUid(to, from));
       }
 
       return Promise.reject(error);
@@ -1304,6 +1317,7 @@ const registerRendererEventHandlers = (mainWindow, watcher) => {
         }
 
         fs.rmSync(pathname, { recursive: true, force: true });
+        await updateStoredTimeline(mainWindow, (timeline) => timeline.clearItemsAt(requestFilesAtSource));
       } else if (['http-request', 'graphql-request', 'grpc-request', 'ws-request'].includes(type)) {
         if (!fs.existsSync(pathname)) {
           return Promise.reject(new Error('The file does not exist'));
@@ -1312,6 +1326,7 @@ const registerRendererEventHandlers = (mainWindow, watcher) => {
         deleteRequestUid(pathname);
 
         fs.unlinkSync(pathname);
+        await updateStoredTimeline(mainWindow, (timeline) => timeline.clearItemsAt([pathname]));
       } else if (type === 'app') {
         // Standalone app items are single files with no per-line uid mapping.
         if (!fs.existsSync(pathname)) {
@@ -1425,6 +1440,7 @@ const registerRendererEventHandlers = (mainWindow, watcher) => {
 
     try {
       if (!isCollectionInAnyOpenWorkspace(collectionPath)) {
+        await updateStoredTimeline(mainWindow, (timeline) => timeline.clearCollection(collectionUid));
         require('./mount').clearCollectionIndex(collectionPath);
       }
     } catch (error) {
@@ -1789,6 +1805,12 @@ const registerRendererEventHandlers = (mainWindow, watcher) => {
     }
   });
 
+  // The destination can be in another collection, which the stored timeline is listed by.
+  const moveStoredTimeline = (itemPaths, targetDirname) =>
+    updateStoredTimeline(mainWindow, (timeline) => {
+      timeline.moveItemsToCollection(itemPaths, generateUidBasedOnHash(findCollectionPathByItemPath(targetDirname)));
+    });
+
   ipcMain.handle('renderer:move-item', async (event, { targetDirname, sourcePathname }) => {
     validatePathIsInsideCollection(sourcePathname);
     validatePathIsInsideCollection(targetDirname);
@@ -1828,6 +1850,8 @@ const registerRendererEventHandlers = (mainWindow, watcher) => {
           });
           throw error;
         }
+
+        if (pathnamesAfter) await moveStoredTimeline(pathnamesAfter, targetDirname);
 
         return { newPathname: targetPathname };
       } catch (error) {
@@ -1871,6 +1895,8 @@ const registerRendererEventHandlers = (mainWindow, watcher) => {
           moveRequestUid(targetPathname, sourcePathname);
           throw error;
         }
+
+        await moveStoredTimeline([targetPathname], targetDirname);
 
         return { newPathname: targetPathname };
       } catch (error) {

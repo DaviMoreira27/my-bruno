@@ -24,44 +24,44 @@ describe('useTimelineEntries', () => {
 
   it('lists the first page of the item timeline', async () => {
     invoke.mockResolvedValue(rows(2));
-    const { result } = renderHook(() => useTimelineEntries({ collectionUid: 'col-1', itemUid: 'item-1', pageLength: 200 }));
+    const { result } = renderHook(() => useTimelineEntries({ collectionUid: 'col-1', itemUid: 'item-1', pageLength: 50 }));
 
     await waitFor(() => expect(result.current.rows).toEqual(rows(2)));
     expect(invoke).toHaveBeenCalledWith('datastore:timeline_entries:list_timeline_entries', {
       collection_uid: 'col-1',
       item_uid: 'item-1',
       offset: 0,
-      limit: 200
+      limit: 50
     });
   });
 
   it('loads the next page and skips rows it already has', async () => {
-    invoke.mockResolvedValueOnce(rows(200)).mockResolvedValueOnce([{ requestUid: 'req-199' }, { requestUid: 'more-0' }]);
-    const { result } = renderHook(() => useTimelineEntries({ collectionUid: 'col-1', itemUid: 'item-1', pageLength: 200 }));
-    await waitFor(() => expect(result.current.rows).toHaveLength(200));
+    invoke.mockResolvedValueOnce(rows(50)).mockResolvedValueOnce([{ requestUid: 'req-49' }, { requestUid: 'more-0' }]);
+    const { result } = renderHook(() => useTimelineEntries({ collectionUid: 'col-1', itemUid: 'item-1', pageLength: 50 }));
+    await waitFor(() => expect(result.current.rows).toHaveLength(50));
 
     await act(async () => result.current.loadMore());
 
-    await waitFor(() => expect(result.current.rows).toHaveLength(201));
+    await waitFor(() => expect(result.current.rows).toHaveLength(51));
     expect(result.current.rows.at(-1)).toEqual({ requestUid: 'more-0' });
-    expect(invoke).toHaveBeenLastCalledWith('datastore:timeline_entries:list_timeline_entries', expect.objectContaining({ offset: 200 }));
+    expect(invoke).toHaveBeenLastCalledWith('datastore:timeline_entries:list_timeline_entries', expect.objectContaining({ offset: 50 }));
   });
 
   it('lists pages of the length the caller asks for', async () => {
-    renderHook(() => useTimelineEntries({ collectionUid: 'col-1', itemUid: 'item-1', pageLength: 50 }));
+    renderHook(() => useTimelineEntries({ collectionUid: 'col-1', itemUid: 'item-1', pageLength: 20 }));
 
-    await waitFor(() => expect(invoke).toHaveBeenCalledWith('datastore:timeline_entries:list_timeline_entries', expect.objectContaining({ limit: 50 })));
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith('datastore:timeline_entries:list_timeline_entries', expect.objectContaining({ limit: 20 })));
   });
 
   it('lists nothing while disabled', () => {
-    const { result } = renderHook(() => useTimelineEntries({ collectionUid: 'col-1', itemUid: 'item-1', pageLength: 200, enabled: false }));
+    const { result } = renderHook(() => useTimelineEntries({ collectionUid: 'col-1', itemUid: 'item-1', pageLength: 50, enabled: false }));
 
     expect(invoke).not.toHaveBeenCalled();
     expect(result.current.rows).toBeUndefined();
   });
 
   describe('when the stored entries change', () => {
-    const live = { collectionUid: 'col-1', itemUid: 'item-1', pageLength: 200 };
+    const live = { collectionUid: 'col-1', itemUid: 'item-1', pageLength: 50 };
     const LIST = 'datastore:timeline_entries:list_timeline_entries';
     const GET = 'datastore:timeline_entries:get_timeline_entry';
     const page = (count, prefix, newest) => Array.from({ length: count }, (_, i) => ({ requestUid: `${prefix}-${i}`, createdAt: newest - i }));
@@ -95,7 +95,7 @@ describe('useTimelineEntries', () => {
     };
 
     it('says whether there is another page', async () => {
-      const { result } = await listed(page(200, 'req', 1000), page(5, 'older', 800));
+      const { result } = await listed(page(50, 'req', 1000), page(5, 'older', 800));
       expect(result.current.hasMore).toBe(true);
 
       await act(async () => result.current.loadMore());
@@ -113,6 +113,19 @@ describe('useTimelineEntries', () => {
       expect(result.current.rows).toHaveLength(4);
       expect(invoke.mock.calls.filter(([channel]) => channel === LIST)).toHaveLength(1);
       expect(invoke).toHaveBeenCalledWith(GET, { collection_uid: 'col-1', item_uid: 'item-1', request_uid: 'new-0' });
+    });
+
+    it('stops showing the oldest entry once a new one takes the request past 100', async () => {
+      const { result } = await listed(page(50, 'req', 1000), page(50, 'older', 900));
+      await act(async () => result.current.loadMore());
+      await waitFor(() => expect(result.current.rows).toHaveLength(100));
+      stored['new-0'] = Promise.resolve({ requestUid: 'new-0', createdAt: 2000 });
+
+      act(() => notify({ requestUid: 'new-0' }));
+
+      await waitFor(() => expect(result.current.rows[0].requestUid).toBe('new-0'));
+      expect(result.current.rows).toHaveLength(100);
+      expect(result.current.rows.at(-1).requestUid).toBe('older-48');
     });
 
     it('replaces a loaded entry where it is when it changes', async () => {
@@ -134,7 +147,7 @@ describe('useTimelineEntries', () => {
     });
 
     it('leaves an entry older than the loaded pages to the next page', async () => {
-      const { result } = await listed(page(200, 'req', 1000));
+      const { result } = await listed(page(50, 'req', 1000));
       stored['old-0'] = Promise.resolve({ requestUid: 'old-0', createdAt: 1 });
 
       await act(async () => notify({ requestUid: 'old-0' }));
@@ -143,9 +156,9 @@ describe('useTimelineEntries', () => {
     });
 
     it('lists only the first page again after a clear', async () => {
-      const { result } = await listed(page(200, 'req', 1000), page(5, 'older', 800));
+      const { result } = await listed(page(50, 'req', 1000), page(5, 'older', 800));
       await act(async () => result.current.loadMore());
-      await waitFor(() => expect(result.current.rows).toHaveLength(205));
+      await waitFor(() => expect(result.current.rows).toHaveLength(55));
 
       act(() => notify());
 
@@ -168,7 +181,7 @@ describe('useTimelineEntries', () => {
     });
 
     it('keeps a new entry that ties with the last loaded one on time but comes first in the list order', async () => {
-      const { result } = await listed([{ requestUid: 'req-0', createdAt: 100, entryId: 5 }, ...page(199, 'old', 99)]);
+      const { result } = await listed([{ requestUid: 'req-0', createdAt: 100, entryId: 5 }, ...page(49, 'old', 99)]);
       stored['new-0'] = Promise.resolve({ requestUid: 'new-0', createdAt: 100, entryId: 9 });
 
       await act(async () => notify({ requestUid: 'new-0' }));
@@ -189,9 +202,9 @@ describe('useTimelineEntries', () => {
     });
 
     it('shows nothing from the previous item while the new item lists, and does not page on its rows', async () => {
-      pages = [Promise.resolve(page(200, 'item1', 1000)), () => Promise.reject(new Error('The database is unavailable'))];
+      pages = [Promise.resolve(page(50, 'item1', 1000)), () => Promise.reject(new Error('The database is unavailable'))];
       const { result, rerender } = renderHook(({ itemUid }) => useTimelineEntries({ ...live, itemUid }), { initialProps: { itemUid: 'item-1' } });
-      await waitFor(() => expect(result.current.rows).toHaveLength(200));
+      await waitFor(() => expect(result.current.rows).toHaveLength(50));
 
       rerender({ itemUid: 'item-2' });
       expect(result.current.rows).toBeUndefined();
@@ -218,7 +231,7 @@ describe('useTimelineEntries', () => {
 
     it('applies a clear after an older page that was already loading', async () => {
       const olderPage = later();
-      const { result } = await listed(page(200, 'req', 1000), olderPage.promise);
+      const { result } = await listed(page(50, 'req', 1000), olderPage.promise);
 
       act(() => result.current.loadMore());
       act(() => notify());

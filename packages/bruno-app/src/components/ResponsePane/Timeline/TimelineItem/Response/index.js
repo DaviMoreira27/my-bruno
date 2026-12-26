@@ -65,6 +65,7 @@ const Response = ({ collection, response, item }) => {
         item={{ ...item, response: { ...response, dataBuffer, status: statusCode ?? status } }}
         type="response"
         isBodyHeldBack={Boolean(response?.isBodyHeldBack)}
+        isBodyDropped={Boolean(response?.isBodyDropped)}
       />
     </>
   );

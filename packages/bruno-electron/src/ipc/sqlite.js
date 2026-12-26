@@ -15,6 +15,16 @@ const notifyIfStored = (mainWindow, stored, change) => {
   }
 };
 
+// The stored timeline follows a file operation that has already succeeded, so its failure is only logged.
+const updateStoredTimeline = async (mainWindow, update) => {
+  try {
+    await update(requestLogs.timeline);
+    notifyRequestLogsChanged(mainWindow);
+  } catch (error) {
+    console.error('[request-logs] failed to update the stored timeline', error);
+  }
+};
+
 const requireUid = (value, name) => {
   if (typeof value !== 'string' || value === '') {
     throw new Error(`${name} must be a non-empty string`);
@@ -128,6 +138,7 @@ module.exports = {
   registerSqliteIpc,
   notifyRequestLogsChanged,
   notifyIfStored,
+  updateStoredTimeline,
   clearCollectionRunnerEntries,
   readRequestLog,
   readRequestLogSummary,

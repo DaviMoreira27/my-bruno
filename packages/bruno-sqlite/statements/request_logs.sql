@@ -1,9 +1,9 @@
 -- name: insert_request_log :one
 INSERT INTO request_logs (
-  request_uid, protocol, request_method, request_url, collection_environment, global_environment, created_at, updated_at
+  request_uid, protocol, request_method, request_url, auth_header_name, collection_environment, global_environment, created_at, updated_at
 )
 VALUES (
-  @request_uid, @protocol, @request_method, @request_url, @collection_environment, @global_environment, @created_at, @created_at
+  @request_uid, @protocol, @request_method, @request_url, @auth_header_name, @collection_environment, @global_environment, @created_at, @created_at
 )
 ON CONFLICT (request_uid) DO NOTHING
 RETURNING id;
@@ -21,6 +21,7 @@ UPDATE request_logs SET
   response_metadata_file_id = COALESCE(@response_metadata_file_id, response_metadata_file_id),
   response_headers_file_id = COALESCE(@response_headers_file_id, response_headers_file_id),
   response_body_file_id = COALESCE(@response_body_file_id, response_body_file_id),
+  sanitized_at = NULL,
   updated_at = @updated_at
 WHERE request_uid = @request_uid;
 
@@ -33,6 +34,8 @@ SELECT
   assertions,
   collection_environment AS collectionEnvironment,
   global_environment AS globalEnvironment,
+  is_request_body_dropped AS isRequestBodyDropped,
+  is_response_body_dropped AS isResponseBodyDropped,
   request_headers_file_id AS requestHeadersFileId,
   request_body_file_id AS requestBodyFileId,
   response_metadata_file_id AS responseMetadataFileId,
@@ -62,3 +65,41 @@ SELECT
   assertions
 FROM request_logs
 WHERE request_uid = @request_uid;
+
+-- name: list_unsanitized_timeline_logs :many
+SELECT request_logs.request_uid AS requestUid
+FROM timeline_entries
+JOIN request_logs ON request_logs.id = timeline_entries.request_log_id
+WHERE request_logs.sanitized_at IS NULL
+ORDER BY timeline_entries.created_at DESC, timeline_entries.id DESC;
+
+-- name: get_unsanitized_request_log :one
+SELECT
+  request_url AS requestUrl,
+  auth_header_name AS authHeaderName,
+  is_request_body_dropped AS isRequestBodyDropped,
+  is_response_body_dropped AS isResponseBodyDropped,
+  request_headers_file_id AS requestHeadersFileId,
+  request_body_file_id AS requestBodyFileId,
+  (SELECT size FROM files WHERE files.id = request_logs.request_body_file_id) AS requestBodySize,
+  response_metadata_file_id AS responseMetadataFileId,
+  response_headers_file_id AS responseHeadersFileId,
+  response_body_file_id AS responseBodyFileId,
+  (SELECT size FROM files WHERE files.id = request_logs.response_body_file_id) AS responseBodySize
+FROM request_logs
+WHERE request_uid = @request_uid AND sanitized_at IS NULL;
+
+-- name: sanitize_request_log :exec
+UPDATE request_logs SET
+  request_url = @request_url,
+  request_headers_file_id = @request_headers_file_id,
+  request_body_file_id = @request_body_file_id,
+  response_metadata_file_id = @response_metadata_file_id,
+  response_headers_file_id = @response_headers_file_id,
+  response_body_file_id = @response_body_file_id,
+  is_request_body_dropped = @is_request_body_dropped,
+  is_response_body_dropped = @is_response_body_dropped,
+  sanitized_at = @sanitized_at
+WHERE request_uid = @request_uid
+  AND request_headers_file_id IS @read_request_headers_file_id
+  AND response_metadata_file_id IS @read_response_metadata_file_id;

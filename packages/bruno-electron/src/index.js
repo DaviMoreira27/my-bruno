@@ -69,6 +69,7 @@ const sqliteService = require('./services/sqlite');
 const { transientManager } = require('./services/transient');
 const { registerWsdlIpc } = require('./ipc/wsdl');
 const { requestLogs } = require('./services/request-logs');
+const { setRequestUidStore } = require('./cache/requestUids');
 const collectionWatcher = require('./app/collection-watcher');
 const WorkspaceWatcher = require('./app/workspace-watcher');
 const ApiSpecWatcher = require('./app/apiSpecsWatcher');
@@ -579,6 +580,7 @@ app.on('ready', async () => {
   pruneMissingCollectionIndexes().catch((err) => console.warn('[mount] failed to prune stale file cache entries', err));
   forgetMissingCollections().catch((err) => console.warn('[openapi-sync] failed to prune approvals of missing collections', err));
   registerSqliteIpc(mainWindow);
+  setRequestUidStore(requestLogs.timeline);
   requestLogs.resetSession().catch((err) => console.error('[request-logs] failed to reset the session\'s request logs', err));
   appDocuments.handleProtocol();
   registerAppDocumentIpc(appDocuments, mainWindow);
@@ -627,7 +629,7 @@ app.on('before-quit', (event) => {
 
     try { require('./ipc/search').shutdown(); } catch { }
 
-    try { await requestLogs.runner.clearAll(); } catch {}
+    try { await requestLogs.resetSession({ maxSanitizeMs: 3000 }); } catch {}
 
     try { await sqliteService.reclaimDiskSpace(); } catch {}
 
