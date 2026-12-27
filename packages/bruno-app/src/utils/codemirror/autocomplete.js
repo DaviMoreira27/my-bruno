@@ -1,4 +1,5 @@
 import { mockDataFunctions } from '@usebruno/common';
+import { ATTENTION_MODE_VARIABLE } from '@usebruno/common/utils';
 import { AUTOCOMPLETE_SCOPES, AUTOCOMPLETE_TRIGGER, SCOPE_LABEL } from 'utils/common/constants';
 import { positionDetailsPanel } from 'utils/codemirror/autocompleteDetailsPanel';
 import { SCOPE_ICON } from 'utils/codemirror/scopeIcons';
@@ -86,7 +87,7 @@ const generateProgressiveHints = (fullHint) => {
  * @returns {boolean} True if the key should be skipped
  */
 const shouldSkipVariableKey = (key) => {
-  return key === 'pathParams' || key === 'maskedEnvVariables' || key === 'process';
+  return key === 'pathParams' || key === 'maskedEnvVariables' || key === 'process' || key === ATTENTION_MODE_VARIABLE;
 };
 
 /**
@@ -132,7 +133,7 @@ const transformScopedVariablesToHints = (scopedVariables = []) => {
   const scopes = {};
 
   scopedVariables.forEach(({ name, scope } = {}) => {
-    if (!name) return;
+    if (!name || name === ATTENTION_MODE_VARIABLE) return;
     hints.push(name);
     if (scope) {
       scopes[name] = scope;

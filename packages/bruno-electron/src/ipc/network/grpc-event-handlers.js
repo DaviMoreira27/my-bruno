@@ -15,6 +15,7 @@ const { getPacResolver } = require('@usebruno/requests');
 const { getBrunoConfig } = require('../../store/bruno-config');
 const { getJsSandboxRuntime } = require('../../utils/collection');
 const { createGrpcScriptOrchestration } = require('./grpc-script-orchestration');
+const { assertConfirmed, confirmSend, confirmMessage, rememberConnection, NOT_CONFIRMED_MESSAGE } = require('../../utils/attention-mode');
 
 // Creating grpcClient at module level so it can be accessed from window-all-closed event
 let grpcClient;
@@ -261,6 +262,12 @@ const registerGrpcEventHandlers = (window) => {
 
       const includeDirs = getProtobufIncludeDirs(collection);
 
+      const confirmation = { kind: 'grpc', method: preparedRequest.method, url: preparedRequest.url, headers: preparedRequest.headers };
+      if (!(await confirmSend(collection, { ...confirmation, body: preparedRequest.body.grpc?.[0]?.content }))) {
+        return { success: false, error: NOT_CONFIRMED_MESSAGE, isNotConfirmed: true };
+      }
+      rememberConnection(preparedRequest.uid, collection, confirmation);
+
       // Armed before the connection opens, or the first events arrive with nowhere to go
       grpcScriptOrchestration.openCallSession({
         request: preparedRequest,
@@ -347,6 +354,10 @@ const registerGrpcEventHandlers = (window) => {
 
     if (!grpcClient.isConnectionActive(requestId)) {
       return streamNotOpen;
+    }
+
+    if (!(await confirmMessage(requestId, data))) {
+      return { success: false, error: NOT_CONFIRMED_MESSAGE };
     }
 
     try {
@@ -465,6 +476,8 @@ const registerGrpcEventHandlers = (window) => {
           debugInfo: preparedRequest.oauth2Credentials.debugInfo
         });
       }
+
+      await assertConfirmed(collection, { kind: 'grpc', method: 'reflection', url: preparedRequest.url, headers: preparedRequest.headers });
 
       const methods = await grpcClient.loadMethodsFromReflection({
         request: preparedRequest,

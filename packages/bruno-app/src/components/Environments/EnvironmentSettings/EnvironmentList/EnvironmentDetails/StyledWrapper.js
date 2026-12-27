@@ -92,6 +92,16 @@ const StyledWrapper = styled.div`
       white-space: nowrap;
     }
 
+    .attention-toggle {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      margin-right: 6px;
+      white-space: nowrap;
+      font-size: ${(props) => props.theme.font.size.sm};
+      color: ${(props) => props.theme.colors.text.muted};
+    }
+
     .actions {
       display: flex;
       align-items: center;

@@ -88,7 +88,9 @@ export const startGrpcRequest = async (item, collection, environment, runtimeVar
       environment,
       runtimeVariables
     })
-      .then(() => {
+      .then((result) => {
+        // Other failures already reached the response pane as events
+        if (result?.isNotConfirmed) return reject(new Error(result.error));
         resolve();
       })
       .catch((err) => {
@@ -294,7 +296,8 @@ export const startWsConnection = async (item, collection, environment, runtimeVa
         settings,
         options
       })
-      .then(() => {
+      .then((result) => {
+        if (result?.success === false) return reject(new Error(result.error));
         resolve();
       })
       .catch((err) => {

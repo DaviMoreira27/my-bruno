@@ -22,6 +22,16 @@ const StyledWrapper = styled.div`
       background-color: ${(props) => props.theme.app.collection.toolbar.sandboxMode.developerMode.bg};
     }
 
+    &.with-attention {
+      width: auto;
+      gap: 0.25rem;
+      padding: 0 0.25rem;
+    }
+
+    .attention-icon {
+      color: ${(props) => props.theme.colors.text.warning};
+    }
+
     &:hover {
       opacity: 0.8;
     }
@@ -57,6 +67,12 @@ const StyledWrapper = styled.div`
     &.developer-mode {
       border: 1px solid ${(props) => props.theme.input.border};
       color: ${(props) => props.theme.colors.text.warning};
+    }
+
+    &.attention-mode {
+      border: 1px solid ${(props) => props.theme.input.border};
+      color: ${(props) => props.theme.colors.text.warning};
+      cursor: pointer;
     }
 
     &.active {
@@ -155,6 +171,12 @@ const StyledWrapper = styled.div`
     color: ${(props) => props.theme.colors.text.muted};
     line-height: 1.1rem;
     margin-top: 0.25rem;
+  }
+
+  .attention-reason {
+    margin-top: 0.5rem;
+    font-size: ${(props) => props.theme.font.size.sm};
+    color: ${(props) => props.theme.colors.text.warning};
   }
 
   .developer-mode-warning {

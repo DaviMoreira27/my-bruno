@@ -1,9 +1,10 @@
 import { IconCopy, IconEdit, IconTrash, IconCheck, IconX, IconSearch, IconDeviceFloppy } from '@tabler/icons';
 import { useState, useRef, useEffect, useMemo } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
-import { resolveEnvironmentInheritance } from '@usebruno/common/utils';
-import { renameEnvironment, saveEnvironmentExtends, updateEnvironmentColor } from 'providers/ReduxStore/slices/collections/actions';
+import { hasAttentionMode, resolveEnvironmentInheritance, withoutAttentionModeVariable } from '@usebruno/common/utils';
+import { renameEnvironment, saveEnvironmentAttentionMode, saveEnvironmentExtends, updateEnvironmentColor } from 'providers/ReduxStore/slices/collections/actions';
 import { validateName, validateNameError } from 'utils/common/regex';
+import { getMarkedBy } from 'utils/attention-mode';
 import toast from 'react-hot-toast';
 import CopyEnvironment from 'components/Environments/EnvironmentSettings/CopyEnvironment';
 import EnvironmentVariables from './EnvironmentVariables';
@@ -12,6 +13,8 @@ import EnvironmentInheritanceWarning from 'components/Environments/Common/Enviro
 import ColorPicker from 'components/ColorPicker';
 import ActionIcon from 'ui/ActionIcon';
 import ResponsiveTabs from 'ui/ResponsiveTabs';
+import Toggle from 'ui/Toggle';
+import Tooltip from 'ui/Tooltip';
 import { updateTabState } from 'providers/ReduxStore/slices/tabs';
 import useEnvironmentTabs from 'hooks/useEnvironmentTabs';
 import StyledWrapper from './StyledWrapper';
@@ -39,10 +42,16 @@ const EnvironmentDetails = ({ environment, setIsModified, collection, searchQuer
       environments: collection?.environments || [],
       targetEnvironment: liveEnvironment
     });
-    return inheritedVariables;
+    return withoutAttentionModeVariable(inheritedVariables);
   }, [environment, environmentsDraft, collection?.environments]);
 
-  const tabs = useEnvironmentTabs({ environment, draft: environmentsDraft, inheritedEnvironmentVariables });
+  // Attention Mode is shown as a toggle, so its variable is left out of the table and of the counts
+  const environmentWithoutMark = useMemo(
+    () => ({ ...environment, variables: withoutAttentionModeVariable(environment.variables) }),
+    [environment]
+  );
+
+  const tabs = useEnvironmentTabs({ environment: environmentWithoutMark, draft: environmentsDraft, inheritedEnvironmentVariables });
 
   const inheritedEnvironmentVariablesForActiveTab = useMemo(
     () => inheritedEnvironmentVariables.filter((variable) => !!variable.secret === (activeTab === 'secrets')),
@@ -173,6 +182,21 @@ const EnvironmentDetails = ({ environment, setIsModified, collection, searchQuer
     dispatch(updateEnvironmentColor(environment.uid, color, collection.uid));
   };
 
+  const isMarked = hasAttentionMode(environment.variables);
+  const markedBy = getMarkedBy(environments, environment);
+  const isMarkInherited = !isMarked && markedBy !== null;
+
+  const handleAttentionModeToggle = () => {
+    dispatch(saveEnvironmentAttentionMode({
+      environmentUid: environment.uid,
+      isEnabled: !isMarked,
+      collectionUid: collection.uid
+    })).catch((err) => {
+      console.error(err);
+      toast.error('Failed to update Attention Mode');
+    });
+  };
+
   const handleExtendsChange = (inheritedEnvironmentName) => {
     dispatch(saveEnvironmentExtends({ environmentUid: environment.uid, inheritedEnvironmentName, collectionUid: collection.uid }))
       .then(() => {
@@ -247,6 +271,22 @@ const EnvironmentDetails = ({ environment, setIsModified, collection, searchQuer
         </div>
         {nameError && isRenaming && <div className="title-error">{nameError}</div>}
         <div className="actions">
+          <Tooltip
+            content={isMarkInherited
+              ? `On because this environment inherits from "${markedBy}"`
+              : 'Ask for confirmation before every request while this environment is active. Saved in the environment file.'}
+            place="bottom"
+          >
+            <div className="attention-toggle">
+              <span>Attention Mode</span>
+              <Toggle
+                checked={markedBy !== null}
+                disabled={isMarkInherited}
+                onChange={handleAttentionModeToggle}
+                data-testid="env-attention-mode-toggle"
+              />
+            </div>
+          </Tooltip>
           <InheritsFrom
             environment={environment}
             environments={environments}
@@ -319,7 +359,7 @@ const EnvironmentDetails = ({ environment, setIsModified, collection, searchQuer
 
       <div className="content">
         <EnvironmentVariables
-          environment={environment}
+          environment={environmentWithoutMark}
           setIsModified={setIsModified}
           collection={collection}
           inheritedEnvironmentVariables={inheritedEnvironmentVariablesForActiveTab}

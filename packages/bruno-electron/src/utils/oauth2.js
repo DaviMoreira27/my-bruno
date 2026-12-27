@@ -7,6 +7,7 @@ const { makeAxiosInstance } = require('../ipc/network/axios-instance');
 const { safeParseJSON, safeStringifyJSON } = require('./common');
 const { preferencesUtil } = require('../store/preferences');
 const qs = require('qs');
+const { isCancel } = require('axios');
 
 const BRUNO_OAUTH2_CALLBACK_URL = 'https://oauth.usebruno.com/callback';
 
@@ -53,10 +54,20 @@ const safeParseJSONBuffer = (data) => {
   return safeParseJSON(Buffer.isBuffer(data) ? data.toString() : data);
 };
 
+// Refusing or cancelling the send says nothing about the stored token, so it must not be discarded
+const isStoppedByUser = (error) => Boolean(error?.isNotConfirmed) || isCancel(error);
+
 const getCredentialsFromTokenUrl = async ({ requestConfig, certsAndProxyConfig }) => {
   const { proxyMode, proxyConfig, httpsAgentRequestFields, interpolationOptions } = certsAndProxyConfig;
   const axiosInstance = makeAxiosInstance({ proxyMode, proxyConfig, httpsAgentRequestFields, interpolationOptions });
   let requestDetails = { request: {}, response: {} }, parsedResponseData;
+  await certsAndProxyConfig.beforeSend({
+    kind: 'oauth2',
+    method: requestConfig.method,
+    url: requestConfig.url,
+    headers: requestConfig.headers,
+    body: requestConfig.data
+  });
   try {
     const response = await axiosInstance(requestConfig);
     const { url: responseUrl, headers: responseHeaders, status: responseStatus, statusText: responseStatusText, data: responseData, timeline, config } = response || {};
@@ -211,6 +222,7 @@ const getOAuth2TokenUsingAuthorizationCode = async ({ request, collectionUid, fo
             const refreshedCredentialsData = await refreshOauth2Token({ requestCopy, collectionUid, certsAndProxyConfig: certsAndProxyConfigForRefreshUrl });
             return { collectionUid, url, credentials: refreshedCredentialsData.credentials, credentialsId };
           } catch (error) {
+            if (isStoppedByUser(error)) throw error;
             // Refresh failed
             clearOauth2Credentials({ collectionUid, url, credentialsId });
             if (autoFetchToken) {
@@ -249,7 +261,7 @@ const getOAuth2TokenUsingAuthorizationCode = async ({ request, collectionUid, fo
   }
 
   // Fetch new token process
-  let { authorizationCode, debugInfo } = await getOAuth2AuthorizationCode(requestCopy, codeChallenge, collectionUid);
+  let { authorizationCode, debugInfo } = await getOAuth2AuthorizationCode(requestCopy, codeChallenge, collectionUid, certsAndProxyConfigForTokenUrl.beforeSend);
 
   let axiosRequestConfig = {};
   axiosRequestConfig.method = 'POST';
@@ -302,7 +314,7 @@ const getOAuth2TokenUsingAuthorizationCode = async ({ request, collectionUid, fo
   }
 };
 
-const getOAuth2AuthorizationCode = (request, codeChallenge, collectionUid) => {
+const getOAuth2AuthorizationCode = (request, codeChallenge, collectionUid, beforeSend) => {
   return new Promise(async (resolve, reject) => {
     const { oauth2 } = request;
     const { callbackUrl, clientId, authorizationUrl, scope, state, pkce, accessTokenUrl, additionalParameters } = oauth2;
@@ -342,13 +354,15 @@ const getOAuth2AuthorizationCode = (request, codeChallenge, collectionUid) => {
 
     try {
       const authorizeUrl = authorizationUrlWithQueryParams.toString();
+      const additionalHeaders = getAdditionalHeaders(additionalParameters?.authorization);
+      await beforeSend({ kind: 'oauth2', method: 'GET', url: authorizeUrl, headers: additionalHeaders });
       const authorizeFunction = useSystemBrowser ? authorizeUserInSystemBrowser : authorizeUserInWindow;
       const { authorizationCode, debugInfo } = await authorizeFunction({
         authorizeUrl,
         callbackUrl: effectiveCallbackUrl,
         session: oauth2Store.getSessionIdOfCollection({ collectionUid, url: accessTokenUrl }),
         expectedState: effectiveState,
-        additionalHeaders: getAdditionalHeaders(additionalParameters?.authorization)
+        additionalHeaders
       });
       resolve({ authorizationCode, debugInfo });
     } catch (err) {
@@ -425,6 +439,7 @@ const getOAuth2TokenUsingClientCredentials = async ({ request, collectionUid, fo
             const refreshedCredentialsData = await refreshOauth2Token({ requestCopy, collectionUid, certsAndProxyConfig: certsAndProxyConfigForRefreshUrl });
             return { collectionUid, url, credentials: refreshedCredentialsData.credentials, credentialsId };
           } catch (error) {
+            if (isStoppedByUser(error)) throw error;
             clearOauth2Credentials({ collectionUid, url, credentialsId });
             if (autoFetchToken) {
               // Proceed to fetch new token
@@ -568,6 +583,7 @@ const getOAuth2TokenUsingPasswordCredentials = async ({ request, collectionUid, 
             const refreshedCredentialsData = await refreshOauth2Token({ requestCopy, collectionUid, certsAndProxyConfig: certsAndProxyConfigForRefreshUrl });
             return { collectionUid, url, credentials: refreshedCredentialsData.credentials, credentialsId };
           } catch (error) {
+            if (isStoppedByUser(error)) throw error;
             clearOauth2Credentials({ collectionUid, url, credentialsId });
             if (autoFetchToken) {
               // Proceed to fetch new token
@@ -690,6 +706,7 @@ const refreshOauth2Token = async ({ requestCopy, collectionUid, certsAndProxyCon
       credentials && persistOauth2Credentials({ collectionUid, url, credentials, credentialsId });
       return { collectionUid, url, credentials, credentialsId, debugInfo };
     } catch (error) {
+      if (isStoppedByUser(error)) throw error;
       clearOauth2Credentials({ collectionUid, url, credentialsId });
       // Proceed without token
       return { collectionUid, url, credentials: null, credentialsId, debugInfo };
@@ -754,7 +771,7 @@ const applyAdditionalParameters = (requestCopy, data, params = []) => {
   });
 };
 
-const getOAuth2TokenUsingImplicitGrant = async ({ request, collectionUid, forceFetch = false }) => {
+const getOAuth2TokenUsingImplicitGrant = async ({ request, collectionUid, forceFetch = false, beforeSend }) => {
   const { oauth2 = {} } = request;
   const {
     authorizationUrl,
@@ -868,6 +885,8 @@ const getOAuth2TokenUsingImplicitGrant = async ({ request, collectionUid, forceF
   }
 
   const authorizeUrl = authorizationUrlWithQueryParams.toString();
+  const additionalHeaders = getAdditionalHeaders(additionalParameters?.authorization);
+  await beforeSend({ kind: 'oauth2', method: 'GET', url: authorizeUrl, headers: additionalHeaders });
 
   try {
     const authorizeFunction = useSystemBrowser ? authorizeUserInSystemBrowser : authorizeUserInWindow;
@@ -877,7 +896,7 @@ const getOAuth2TokenUsingImplicitGrant = async ({ request, collectionUid, forceF
       session: oauth2Store.getSessionIdOfCollection({ collectionUid, url: authorizationUrl }),
       grantType: 'implicit',
       expectedState: effectiveState,
-      additionalHeaders: getAdditionalHeaders(additionalParameters?.authorization)
+      additionalHeaders
     });
 
     const { implicitTokens, debugInfo } = result;

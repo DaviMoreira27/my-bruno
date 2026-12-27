@@ -1,5 +1,5 @@
 import { collectionSchema, environmentSchema, itemSchema } from '@usebruno/schema';
-import { parseQueryParams, extractPromptVariables, getDataTypeFromValue, nextCopyName, resolveEnvironmentInheritance } from '@usebruno/common/utils';
+import { parseQueryParams, extractPromptVariables, getDataTypeFromValue, keepAttentionMode, nextCopyName, resolveEnvironmentInheritance, setAttentionMode } from '@usebruno/common/utils';
 import { DEFAULT_HTTP_ITEM_SETTINGS } from '@usebruno/common';
 import { REQUEST_TYPES, DEFAULT_COLLECTION_FORMAT, VARIABLE_ADD_SCOPES } from 'utils/common/constants';
 import cloneDeep from 'lodash/cloneDeep';
@@ -2337,7 +2337,8 @@ export const saveEnvironment = (variables, environmentUid, collectionUid) => (di
       return reject(new Error(DUPLICATE_SECRET_NAMES_ERROR));
     }
 
-    environment.variables = variables;
+    const variablesToSave = keepAttentionMode(variables, environment.variables);
+    environment.variables = variablesToSave;
 
     const { ipcRenderer } = window;
 
@@ -2345,7 +2346,7 @@ export const saveEnvironment = (variables, environmentUid, collectionUid) => (di
       .validate(environment)
       .then((validatedEnvironment) => ipcRenderer.invoke('renderer:save-environment', collection.pathname, validatedEnvironment))
       .then(() => {
-        dispatch(_saveEnvironment({ variables, environmentUid, collectionUid }));
+        dispatch(_saveEnvironment({ variables: variablesToSave, environmentUid, collectionUid }));
       })
       .then(resolve)
       .catch(reject);
@@ -2399,6 +2400,20 @@ export const saveEnvironmentExtends = ({ environmentUid, inheritedEnvironmentNam
       })
       .catch(reject);
   });
+};
+
+export const saveEnvironmentAttentionMode = ({ environmentUid, isEnabled, collectionUid }) => async (dispatch, getState) => {
+  const findEnvironment = () => {
+    const collection = findCollectionByUid(getState().collections.collections, collectionUid);
+    return { collection, environment: findEnvironmentInCollection(collection, environmentUid) };
+  };
+
+  const { collection, environment } = findEnvironment();
+  await window.ipcRenderer.invoke('renderer:save-environment-attention-mode', collection.pathname, environment.name, isEnabled);
+
+  const variables = setAttentionMode(findEnvironment().environment.variables, isEnabled)
+    .map((variable) => (variable.uid ? variable : { ...variable, uid: uuid() }));
+  dispatch(_saveEnvironment({ variables, environmentUid, collectionUid }));
 };
 
 /**
@@ -3531,12 +3546,16 @@ export const saveCollectionSecurityConfig = (collectionUid, securityConfig) => (
 
     ipcRenderer
       .invoke('renderer:save-collection-security-config', collection?.pathname, securityConfig)
-      .then(async () => {
-        await dispatch(setCollectionSecurityConfig({ collectionUid, securityConfig }));
-        resolve();
-      })
+      .then(() => dispatch(loadCollectionSecurityConfig(collectionUid)))
+      .then(resolve)
       .catch(reject);
   });
+};
+
+export const loadCollectionSecurityConfig = (collectionUid) => async (dispatch, getState) => {
+  const collection = findCollectionByUid(getState().collections.collections, collectionUid);
+  const securityConfig = await window.ipcRenderer.invoke('renderer:get-collection-security-config', collection.pathname);
+  dispatch(setCollectionSecurityConfig({ collectionUid, securityConfig }));
 };
 
 export const hydrateCollectionWithUiStateSnapshot = (payload) => (dispatch, getState) => {

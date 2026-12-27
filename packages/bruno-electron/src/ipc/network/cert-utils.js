@@ -6,6 +6,7 @@ const { preferencesUtil } = require('../../store/preferences');
 const { getBrunoConfig } = require('../../store/bruno-config');
 const { getCachedSystemProxy } = require('../../store/system-proxy');
 const { interpolateString, interpolateObject } = require('./interpolate-string');
+const { createBeforeSend } = require('../../utils/attention-mode');
 
 /**
  * Gets certificates and proxy configuration for a request
@@ -166,7 +167,9 @@ const getCertsAndProxyConfig = async ({
     proxyModeReason = 'Collection-level proxy is disabled';
   }
 
-  return { proxyMode, proxyModeReason, proxyConfig, httpsAgentRequestFields, interpolationOptions };
+  // Carried with the config so every sender that receives it (scripts, OAuth2) asks for the same collection
+  const beforeSend = createBeforeSend(collection, request);
+  return { proxyMode, proxyModeReason, proxyConfig, httpsAgentRequestFields, interpolationOptions, beforeSend };
 };
 
 /**
@@ -238,6 +241,7 @@ const buildCertsAndProxyConfig = async ({
   const systemProxyConfig = await getCachedSystemProxy();
 
   return {
+    beforeSend: createBeforeSend(collection, request),
     collectionPath,
     options,
     clientCertificates,

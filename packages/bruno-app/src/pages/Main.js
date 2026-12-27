@@ -3,6 +3,7 @@ import { AppProvider } from 'providers/App';
 import { ToastProvider } from 'providers/Toaster';
 import { HotkeysProvider } from 'providers/Hotkeys';
 import { PromptVariablesProvider } from 'providers/PromptVariables';
+import AttentionConfirm from 'components/AttentionConfirm';
 import { SetAsVariableProvider } from 'providers/SetAsVariable';
 import ReduxStore from 'providers/ReduxStore';
 import ThemeProvider from 'providers/Theme/index';
@@ -51,6 +52,7 @@ function Main({ children }) {
                     {children}
                   </SetAsVariableProvider>
                 </HotkeysProvider>
+                <AttentionConfirm />
               </AppProvider>
             </PromptVariablesProvider>
           </ToastProvider>

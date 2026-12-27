@@ -1,11 +1,13 @@
 import React, { useEffect, useMemo, useRef } from 'react';
-import { IconPlus, IconDownload, IconSettings } from '@tabler/icons';
+import { IconPlus, IconDownload, IconSettings, IconAlertTriangle } from '@tabler/icons';
 import Tooltip from 'ui/Tooltip';
 import ColorBadge from 'ui/ColorBadge';
 import SearchInput from 'components/SearchInput';
+import { getMarkedBy } from 'utils/attention-mode';
 
 const EnvironmentListContent = ({
   environments,
+  isAttentionModeSupported = false,
   activeEnvironmentUid,
   description,
   onEnvironmentSelect,
@@ -106,6 +108,15 @@ const EnvironmentListContent = ({
                 >
                   <ColorBadge color={env.color} size={8} />
                   <span className="max-w-100% truncate no-wrap">{env.name}</span>
+                  {isAttentionModeSupported && getMarkedBy(environments, env) && (
+                    <IconAlertTriangle
+                      size={14}
+                      strokeWidth={2}
+                      className="attention-icon shrink-0"
+                      aria-label="Attention Mode"
+                      data-testid="env-list-attention-indicator"
+                    />
+                  )}
                 </div>
               ))
             )}

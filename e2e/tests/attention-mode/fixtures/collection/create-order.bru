@@ -1,0 +1,25 @@
+meta {
+  name: create-order
+  type: http
+  seq: 1
+}
+
+post {
+  url: {{host}}/api/echo/json
+  body: json
+  auth: bearer
+}
+
+headers {
+  x-trace: {{trace}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+body:json {
+  {
+    "trace": "{{trace}}"
+  }
+}

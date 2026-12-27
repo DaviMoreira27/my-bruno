@@ -81,6 +81,15 @@ export {
 } from './environment-variables';
 
 export {
+  ATTENTION_MODE_VARIABLE,
+  isAttentionModeVariable,
+  hasAttentionMode,
+  withoutAttentionModeVariable,
+  setAttentionMode,
+  keepAttentionMode
+} from './attention-mode';
+
+export {
   coerceEnvName
 } from './environments';
 
