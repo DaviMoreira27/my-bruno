@@ -516,7 +516,7 @@ const registerNetworkIpc = (mainWindow) => {
 
   const { sendRunnerRequestSent, sendRunnerResponseReceived } = createRunnerLogEmitters(mainWindow);
 
-  const logRequestSent = async ({ requestUid, item, workspaceUid, collectionUid, request, collectionEnvironment, globalEnvironment, createdAt }) => {
+  const logRequestSent = async ({ requestUid, item, workspaceUid, collectionUid, request, authHeaderName, collectionEnvironment, globalEnvironment, createdAt }) => {
     // Opened before the first await, so the response can be stored without waiting for the request.
     try {
       const views = ['timeline', 'network'];
@@ -528,6 +528,8 @@ const registerNetworkIpc = (mainWindow) => {
         workspaceUid,
         collectionUid,
         itemUid: item.uid || requestUid,
+        itemPath: item.isTransient ? null : item.pathname,
+        authHeaderName,
         collectionEnvironment,
         globalEnvironment,
         createdAt
@@ -1124,7 +1126,7 @@ const registerNetworkIpc = (mainWindow) => {
       requestSent.timestamp = Date.now();
 
       if (!runInBackground) {
-        logRequestSent({ requestUid: requestLogUid, item, workspaceUid, collectionUid, request: requestSent, collectionEnvironment: environment, globalEnvironment: collection.globalEnvironment, createdAt: Date.now() });
+        logRequestSent({ requestUid: requestLogUid, item, workspaceUid, collectionUid, request: requestSent, authHeaderName: request.apiKeyHeaderName, collectionEnvironment: environment, globalEnvironment: collection.globalEnvironment, createdAt: Date.now() });
       }
 
       !runInBackground && mainWindow.webContents.send('main:run-request-event', {

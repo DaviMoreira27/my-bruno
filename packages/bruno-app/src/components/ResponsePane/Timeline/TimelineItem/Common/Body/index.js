@@ -2,9 +2,12 @@ import { useState } from 'react';
 import { IconChevronDown, IconChevronRight } from '@tabler/icons';
 import QueryResponse from 'components/ResponsePane/QueryResponse/index';
 
-const BodyBlock = ({ collection, data, dataBuffer, headers, error, item, type, isBodyHeldBack }) => {
+const BodyBlock = ({ collection, data, dataBuffer, headers, error, item, type, isBodyHeldBack, isBodyDropped }) => {
   const [isOpen, setIsOpen] = useState(true);
   const hasBody = Boolean(data || dataBuffer) || isBodyHeldBack;
+  const emptyMessage = isBodyDropped
+    ? { testId: `timeline-${type}-body-dropped`, text: 'Body not kept. Bodies over 1 MB are removed when Bruno closes.' }
+    : { testId: `timeline-${type}-no-body`, text: 'No Body' };
 
   return (
     <div className="tl-block">
@@ -36,7 +39,7 @@ const BodyBlock = ({ collection, data, dataBuffer, headers, error, item, type, i
             />
           </div>
         ) : (
-          <div className="tl-empty" data-testid={`timeline-${type}-no-body`}>No Body</div>
+          <div className="tl-empty" data-testid={emptyMessage.testId}>{emptyMessage.text}</div>
         )
       )}
     </div>

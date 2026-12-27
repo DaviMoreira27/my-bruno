@@ -43,6 +43,16 @@ jest.mock('../cache/requestUids', () => ({
   syncExampleUidsCache: jest.fn()
 }));
 
+jest.mock('../services/request-logs', () => ({
+  requestLogs: {
+    timeline: {
+      clearCollection: jest.fn(async () => {}),
+      clearItemsAt: jest.fn(async () => {}),
+      moveItemsToCollection: jest.fn()
+    }
+  }
+}));
+
 jest.mock('../utils/constants', () => ({
   REQUEST_TYPES: ['http-request', 'graphql-request', 'grpc-request', 'ws-request']
 }));
@@ -94,9 +104,10 @@ jest.spyOn(fsPromises, 'readFile').mockImplementation(async () => 'mock-content'
 // Load collection.js to register IPC handlers
 const registerCollectionsIpc = require('./collection');
 
-const { copyPathTo, posixifyPath } = require('../utils/filesystem');
+const { copyPathTo, getUniqueRenamePath, posixifyPath } = require('../utils/filesystem');
 const { generateUidBasedOnHash } = require('../utils/common');
 const { moveRequestUid } = require('../cache/requestUids');
+const { requestLogs } = require('../services/request-logs');
 const { recordRecentCollectionsOpened, recordRecentCollectionRemoved, removeGoneRecentCollections, updateRecentCollectionPath, updateRecentCollectionName } = require('../app/recent-collections');
 const { clearCollectionIndex, moveCollectionIndex } = require('./mount');
 const { addCollectionToWorkspace, isCollectionInAnyOpenWorkspace } = require('../utils/workspace-config');
@@ -126,12 +137,33 @@ describe('IPC collection handlers', () => {
       expect(clearCollectionIndex).toHaveBeenCalledWith(collectionPath);
     });
 
+    it('clears the stored timeline when no open workspace still lists the collection, and tells the renderer', async () => {
+      isCollectionInAnyOpenWorkspace.mockReturnValue(false);
+
+      await ipcMain._getHandler('renderer:remove-collection')({}, collectionPath, 'collection-uid', '/workspace');
+
+      expect(requestLogs.timeline.clearCollection).toHaveBeenCalledWith('collection-uid');
+      expect(mainWindow.webContents.send).toHaveBeenCalledWith('main:request-logs-changed', undefined);
+    });
+
+    it('still finishes the removal when the stored timeline cannot be cleared', async () => {
+      isCollectionInAnyOpenWorkspace.mockReturnValue(false);
+      requestLogs.timeline.clearCollection.mockRejectedValueOnce(new Error('database is locked'));
+      jest.spyOn(console, 'error').mockImplementation(() => {});
+
+      await ipcMain._getHandler('renderer:remove-collection')({}, collectionPath, 'collection-uid', '/workspace');
+
+      expect(clearCollectionIndex).toHaveBeenCalledWith(collectionPath);
+      console.error.mockRestore();
+    });
+
     it('keeps the file cache when another workspace still lists the collection', async () => {
       isCollectionInAnyOpenWorkspace.mockReturnValue(true);
 
       await ipcMain._getHandler('renderer:remove-collection')({}, collectionPath, 'collection-uid', '/workspace');
 
       expect(clearCollectionIndex).not.toHaveBeenCalled();
+      expect(requestLogs.timeline.clearCollection).not.toHaveBeenCalled();
     });
   });
 
@@ -203,6 +235,72 @@ describe('IPC collection handlers', () => {
       });
 
       expect(callOrder).toEqual(['moveRequestUid', 'copyPathTo']);
+    });
+
+    it('lists the stored timeline of the moved request in the target collection', async () => {
+      const targetDirname = path.join(os.tmpdir(), 'fake', 'target');
+
+      const { newPathname } = await ipcMain._getHandler('renderer:move-item')({}, {
+        targetDirname,
+        sourcePathname: path.join(os.tmpdir(), 'fake', 'source', 'request.bru')
+      });
+
+      expect(requestLogs.timeline.moveItemsToCollection).toHaveBeenCalledWith([newPathname], generateUidBasedOnHash(targetDirname));
+    });
+
+    it('still moves the request when its stored timeline cannot be updated', async () => {
+      jest.spyOn(console, 'error').mockImplementation(() => {});
+      requestLogs.timeline.moveItemsToCollection.mockImplementationOnce(() => {
+        throw new Error('database is locked');
+      });
+
+      await expect(ipcMain._getHandler('renderer:move-item')({}, {
+        targetDirname: path.join(os.tmpdir(), 'fake', 'target'),
+        sourcePathname: path.join(os.tmpdir(), 'fake', 'source', 'request.bru')
+      })).resolves.toEqual({ newPathname: expect.any(String) });
+      console.error.mockRestore();
+    });
+  });
+
+  describe('renaming and deleting a request on disk', () => {
+    const collectionPath = path.join(os.tmpdir(), 'fake', 'source');
+    const folderPath = path.join(collectionPath, 'orders');
+    const requestPath = path.join(folderPath, 'get-order.bru');
+
+    beforeEach(() => {
+      fs.mkdirSync(folderPath, { recursive: true });
+      fs.writeFileSync(path.join(collectionPath, 'bruno.json'), '{}');
+      fs.writeFileSync(requestPath, 'get-order');
+    });
+
+    afterEach(() => {
+      fs.rmSync(collectionPath, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+    });
+
+    it('clears the stored timeline of a deleted request', async () => {
+      await ipcMain._getHandler('renderer:delete-item')({}, requestPath, 'http-request', collectionPath);
+
+      expect(fs.existsSync(requestPath)).toBe(false);
+      expect(requestLogs.timeline.clearItemsAt).toHaveBeenCalledWith([requestPath]);
+    });
+
+    it('clears the stored timeline of every request in a deleted folder', async () => {
+      await ipcMain._getHandler('renderer:delete-item')({}, folderPath, 'folder', collectionPath);
+
+      expect(requestLogs.timeline.clearItemsAt).toHaveBeenCalledWith([requestPath]);
+    });
+
+    it('gives the request its uid back when the rename fails', async () => {
+      const renamedPath = path.join(folderPath, 'renamed.bru');
+      getUniqueRenamePath.mockReturnValueOnce(renamedPath);
+      jest.spyOn(fsPromises, 'unlink').mockRejectedValueOnce(new Error('EBUSY'));
+
+      await expect(ipcMain._getHandler('renderer:rename-item-filename')({}, {
+        oldPath: requestPath, newPath: renamedPath, newName: 'renamed', newFilename: 'renamed', collectionPathname: collectionPath
+      })).rejects.toThrow('EBUSY');
+
+      expect(moveRequestUid.mock.calls).toEqual([[requestPath, renamedPath], [renamedPath, requestPath]]);
+      fsPromises.unlink.mockRestore();
     });
   });
 

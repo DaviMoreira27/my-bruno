@@ -15,11 +15,29 @@ const requestUids = new Map();
 const exampleUids = new Map();
 const { uuid } = require('../utils/common');
 
+/**
+ * Remembers across sessions which uid the request at a path had, so that whatever is stored under
+ * that uid still belongs to the request after a restart. Set at startup, once the database is open.
+ */
+let uidStore = { findItemUid: () => undefined, moveItem: () => {} };
+
+const setRequestUidStore = (store) => {
+  uidStore = store;
+};
+
+const findStoredUid = (pathname) => {
+  try {
+    return uidStore.findItemUid(pathname);
+  } catch (error) {
+    console.error('Error looking up the stored uid of a request:', error);
+  }
+};
+
 const getRequestUid = (pathname) => {
   let uid = requestUids.get(pathname);
 
   if (!uid) {
-    uid = uuid();
+    uid = findStoredUid(pathname) || uuid();
     requestUids.set(pathname, uid);
   }
 
@@ -33,6 +51,12 @@ const moveRequestUid = (oldPathname, newPathname) => {
     requestUids.delete(oldPathname);
     requestUids.set(newPathname, uid);
   }
+
+  try {
+    uidStore.moveItem(oldPathname, newPathname);
+  } catch (error) {
+    console.error('Error moving the stored uid of a request:', error);
+  }
 };
 
 const deleteRequestUid = (pathname) => {
@@ -44,6 +68,7 @@ const deleteRequestUid = (pathname) => {
  * root path. Called on collection removal so a later re add at the same path
  * (same deterministic collectionUid) starts from a clean slate instead of
  * inheriting uids tied to files that may no longer exist or mean something else.
+ * A request whose timeline is still stored gets its uid back from the uid store.
  */
 const clearRequestUidsForCollection = (collectionPath) => {
   const root = path.resolve(collectionPath);
@@ -97,6 +122,7 @@ const syncExampleUidsCache = (pathname, examples = []) => {
 };
 
 module.exports = {
+  setRequestUidStore,
   getRequestUid,
   moveRequestUid,
   deleteRequestUid,

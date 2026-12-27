@@ -1,6 +1,6 @@
 const path = require('node:path');
 const os = require('node:os');
-const { getRequestUid, moveRequestUid, deleteRequestUid, clearRequestUidsForCollection } = require('./requestUids');
+const { setRequestUidStore, getRequestUid, moveRequestUid, deleteRequestUid, clearRequestUidsForCollection } = require('./requestUids');
 
 describe('requestUids cache', () => {
   const collectionRoot = path.join(os.tmpdir(), 'requestUids-spec-collection');
@@ -79,5 +79,50 @@ describe('requestUids cache', () => {
     clearRequestUidsForCollection(collectionRoot);
 
     expect(getRequestUid(pathname)).not.toBe(uidBeforeClear);
+  });
+
+  describe('with a uid store', () => {
+    const pathname = path.join(collectionRoot, 'request-one.bru');
+    let store;
+
+    beforeEach(() => {
+      store = { findItemUid: jest.fn(), moveItem: jest.fn() };
+      setRequestUidStore(store);
+    });
+
+    afterEach(() => {
+      setRequestUidStore({ findItemUid: () => undefined, moveItem: () => {} });
+    });
+
+    test('reads the stored uid of a pathname once', () => {
+      store.findItemUid.mockReturnValue('stored-uid');
+
+      expect(getRequestUid(pathname)).toBe('stored-uid');
+      expect(getRequestUid(pathname)).toBe('stored-uid');
+      expect(store.findItemUid).toHaveBeenCalledTimes(1);
+    });
+
+    test('moves the stored uid even when the session never read it', () => {
+      const newPathname = path.join(collectionRoot, 'renamed.bru');
+
+      moveRequestUid(pathname, newPathname);
+
+      expect(store.moveItem).toHaveBeenCalledWith(pathname, newPathname);
+    });
+
+    test('works without the store when it fails', () => {
+      jest.spyOn(console, 'error').mockImplementation(() => {});
+      const unavailable = () => {
+        throw new Error('The database is unavailable');
+      };
+      setRequestUidStore({ findItemUid: unavailable, moveItem: unavailable });
+      const newPathname = path.join(collectionRoot, 'renamed.bru');
+
+      const uid = getRequestUid(pathname);
+      moveRequestUid(pathname, newPathname);
+
+      expect(getRequestUid(newPathname)).toBe(uid);
+      console.error.mockRestore();
+    });
   });
 });

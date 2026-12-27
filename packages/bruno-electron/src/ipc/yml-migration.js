@@ -18,7 +18,7 @@ const { openCollection } = require('../app/collections');
 const snapshotManager = require('../services/snapshot');
 const { unmount, clearCollectionIndex } = require('./mount');
 const { clearBrunoConfig } = require('../store/bruno-config');
-const { clearRequestUidsForCollection } = require('../cache/requestUids');
+const { clearRequestUidsForCollection, moveRequestUid } = require('../cache/requestUids');
 
 const MIGRATION_CANCELLED_MESSAGE = 'Migration cancelled';
 const MIGRATION_IGNORED_DIRS = new Set(['node_modules', '.git']);
@@ -656,6 +656,8 @@ const migrateCollectionToYml = async ({ mainWindow, watcher, collectionPathname,
     } catch (snapshotError) {
       console.error('Failed to remap snapshot tabs after migration:', snapshotError);
     }
+
+    Object.entries(result.tabPathMap || {}).forEach(([bruPath, ymlPath]) => moveRequestUid(bruPath, ymlPath));
   } catch (error) {
     try {
       await reopenCollection();

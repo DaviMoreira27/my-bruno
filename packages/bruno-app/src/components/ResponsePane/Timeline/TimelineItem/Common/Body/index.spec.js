@@ -21,4 +21,11 @@ describe('Timeline BodyBlock', () => {
     expect(screen.getByText('No Body')).toBeInTheDocument();
     expect(QueryResponse).not.toHaveBeenCalled();
   });
+
+  it('says the body was not kept when it was dropped for its size', () => {
+    render(<BodyBlock item={{ uid: 'item-1' }} data={null} dataBuffer={null} type="response" isBodyDropped />);
+
+    expect(screen.getByTestId('timeline-response-body-dropped')).toHaveTextContent('Bodies over 1 MB are removed when Bruno closes');
+    expect(screen.queryByText('No Body')).not.toBeInTheDocument();
+  });
 });

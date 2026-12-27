@@ -1,7 +1,9 @@
+const { setImmediate: nextEventLoopTurn } = require('node:timers/promises');
 const { safeParseJSON, safeStringifyJSON } = require('../../utils/common');
 const { getPreferences } = require('../../store/preferences');
 const { getStatements, transaction, withSecureDelete } = require('../sqlite');
 const parts = require('./parts');
+const { sanitizeLog } = require('./sanitize');
 const { TimelineEntries, NetworkEntries, RunnerEntries, withParsedResults } = require('./entries');
 
 const PROTOCOLS = {
@@ -26,7 +28,7 @@ class RequestLogs {
     this.runner = new RunnerEntries(remove);
   }
 
-  open({ requestUid, itemType, request, views, workspaceUid, collectionUid, itemUid, iterationIndex, collectionEnvironment, globalEnvironment, createdAt }) {
+  open({ requestUid, itemType, request, views, workspaceUid, collectionUid, itemUid, itemPath, iterationIndex, authHeaderName, collectionEnvironment, globalEnvironment, createdAt }) {
     const protocol = PROTOCOLS[itemType];
     if (!protocol) throw new Error(`Cannot log a request of type "${itemType}"`);
     const unknownView = views.find((view) => !VIEWS.includes(view));
@@ -39,14 +41,16 @@ class RequestLogs {
         protocol,
         request_method: request.method ?? null,
         request_url: request.url ?? null,
+        auth_header_name: authHeaderName ?? null,
         collection_environment: environmentSnapshot(collectionEnvironment),
         global_environment: environmentSnapshot(globalEnvironment),
         created_at: createdAt
       });
       if (!log) return;
       opened = true;
-      views.forEach((view) => this[view].add({ requestLogId: log.id, workspaceUid, collectionUid, itemUid, iterationIndex, createdAt }));
+      views.forEach((view) => this[view].add({ requestLogId: log.id, workspaceUid, collectionUid, itemUid, itemPath, iterationIndex, createdAt }));
     });
+    if (opened && views.includes('timeline')) this.#trimTimeline();
     return opened;
   }
 
@@ -106,8 +110,63 @@ class RequestLogs {
     return this.#remove(() => VIEWS.flatMap((view) => this[view].deleteForWorkspace(workspaceUid)));
   }
 
-  resetSession() {
-    return this.#remove(() => VIEWS.flatMap((view) => this[view].deleteAll()));
+  /**
+   * Leaves only what outlives a session: the timeline of saved requests, trimmed, with credentials
+   * masked and oversized bodies dropped. Runs on quit, so a session is shown unmasked until it ends,
+   * and again on start for a session that ended without quitting.
+   */
+  async resetSession({ maxSanitizeMs = Infinity } = {}) {
+    // Listed before the first await, so a request sent while this runs on start keeps its credentials.
+    const unsanitized = getStatements().execute('list_unsanitized_timeline_logs').map((row) => row.requestUid);
+    await this.#remove(() => [
+      ...this.network.deleteAll(),
+      ...this.runner.deleteAll(),
+      ...this.timeline.deletePathless(),
+      ...this.timeline.deleteExcess()
+    ]);
+    await this.#sanitize(unsanitized, maxSanitizeMs);
+  }
+
+  #trimTimeline() {
+    const trim = async () => {
+      if (this.timeline.listExcess().length > 0) await this.#remove(() => this.timeline.deleteExcess());
+    };
+    trim().catch((error) => console.error('[request-logs] failed to trim the timeline', error));
+  }
+
+  #sanitize(requestUids, maxDurationMs) {
+    const startedAt = Date.now();
+    return withSecureDelete(async () => {
+      for (const requestUid of requestUids) {
+        if (Date.now() - startedAt > maxDurationMs) return;
+        try {
+          await this.#sanitizeOne(requestUid);
+        } catch (error) {
+          console.error('[request-logs] failed to sanitize a request log', requestUid, error);
+        }
+        await nextEventLoopTurn();
+      }
+    });
+  }
+
+  async #sanitizeOne(requestUid) {
+    const row = getStatements().execute('get_unsanitized_request_log', { request_uid: requestUid });
+    if (!row) return;
+
+    const { columns, writtenFileIds, replacedFileIds } = await sanitizeLog(row);
+    let isUpdated = false;
+    try {
+      // Changes nothing when the request or response was stored after the row was read.
+      isUpdated = getStatements().execute('sanitize_request_log', {
+        ...columns,
+        request_uid: requestUid,
+        read_request_headers_file_id: row.requestHeadersFileId,
+        read_response_metadata_file_id: row.responseMetadataFileId,
+        sanitized_at: Date.now()
+      }).changes > 0;
+    } finally {
+      await parts.remove(isUpdated ? replacedFileIds : writtenFileIds);
+    }
   }
 
   #remove(deleteEntries) {

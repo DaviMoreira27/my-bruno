@@ -32,14 +32,15 @@ describe('request logs', () => {
   const logId = (requestUid: string) => logIds.get(requestUid) ?? -1;
   const logIdsOf = (...requestUids: string[]) => JSON.stringify(requestUids.map(logId));
 
-  const addEntry = (table: 'timeline' | 'network' | 'runner', requestUid: string, createdAt = 1) =>
+  const addEntry = (table: 'timeline' | 'network' | 'runner', requestUid: string, createdAt = 1, columns: Record<string, unknown> = {}) =>
     execute(`insert_${table}_entry`, {
       request_log_id: logId(requestUid),
       workspace_uid: 'ws-1',
       collection_uid: 'col-1',
       item_uid: 'item-1',
       ...(table === 'runner' ? { iteration_index: 0 } : {}),
-      created_at: createdAt
+      created_at: createdAt,
+      ...columns
     });
 
   const logUids = () => (database.db as any)._db.prepare('SELECT request_uid FROM request_logs ORDER BY request_uid').all().map((row: any) => row.request_uid);
@@ -227,6 +228,112 @@ describe('request logs', () => {
     const rows = execute('list_timeline_entries', { collection_uid: 'col-1', item_uid: 'item-1', limit: 10, offset: 0 });
 
     expect(rows.map((row: any) => row.requestUid)).toEqual(['req-2', 'req-1']);
+  });
+
+  describe('a timeline kept across sessions', () => {
+    const PERSISTENT_TIMELINE_MIGRATION = 10;
+    const columnsOf = (db: any, table: string) => db._db.prepare(`PRAGMA table_info(${table})`).all().map((column: any) => column.name);
+    const planOf = (name: string, params: Record<string, unknown>) =>
+      (database.db as any)._db
+        .prepare(`EXPLAIN QUERY PLAN ${statements.find((statement) => statement.name === name)!.sql}`)
+        .all(params)
+        .map((row: { detail: string }) => row.detail)
+        .join(' | ');
+    const addAt = (requestUid: string, itemPath: string | null, createdAt: number, columns: Record<string, unknown> = {}) => {
+      openLog(requestUid);
+      addEntry('timeline', requestUid, createdAt, { item_path: itemPath, ...columns });
+    };
+    const uidAt = (itemPath: string) => execute('get_timeline_item_uid', { item_path: itemPath })?.itemUid;
+
+    it('keeps the stored rows when it is applied and rolled back', () => {
+      const dbPath = join(database.directory, 'persistent-timeline.db');
+      const withoutIt = migrations.filter((migration: { sequence: number }) => migration.sequence < PERSISTENT_TIMELINE_MIGRATION);
+      const count = (db: any) => db._db.prepare('SELECT COUNT(*) AS count FROM timeline_entries JOIN request_logs ON request_logs.id = request_log_id').get().count;
+
+      const before = new DB(dbPath, withoutIt);
+      const columnsBefore = [columnsOf(before, 'timeline_entries'), columnsOf(before, 'request_logs')];
+      before._db.exec(`
+        INSERT INTO request_logs (id, request_uid, protocol, created_at, updated_at) VALUES (1, 'req-1', 'http', 1, 1);
+        INSERT INTO timeline_entries (request_log_id, workspace_uid, collection_uid, item_uid, created_at, updated_at) VALUES (1, 'ws-1', 'col-1', 'item-1', 1, 1);
+      `);
+      before.close();
+
+      const applied = new DB(dbPath, migrations);
+      expect(columnsOf(applied, 'timeline_entries')).toContain('item_path');
+      expect(count(applied)).toBe(1);
+      applied.close();
+
+      const rolledBack = new DB(dbPath, withoutIt);
+      expect([columnsOf(rolledBack, 'timeline_entries'), columnsOf(rolledBack, 'request_logs')]).toEqual(columnsBefore);
+      expect(count(rolledBack)).toBe(1);
+      rolledBack.close();
+    });
+
+    it('finds the item that last sent from a path, by index', () => {
+      addAt('req-1', '/orders/a.bru', 1, { item_uid: 'older' });
+      addAt('req-2', '/orders/a.bru', 2, { item_uid: 'newer' });
+
+      expect(uidAt('/orders/a.bru')).toBe('newer');
+      expect(uidAt('/orders/b.bru')).toBeUndefined();
+      expect(planOf('get_timeline_item_uid', { item_path: '/orders/a.bru' })).toMatch(/^SEARCH timeline_entries USING INDEX timeline_entries_path_idx \(item_path=\?\)$/);
+    });
+
+    it('moves an item to a path and releases that path from the item that was there', () => {
+      addAt('req-1', '/orders/a.bru', 1, { item_uid: 'moved' });
+      addAt('req-2', '/orders/b.bru', 2, { item_uid: 'replaced' });
+
+      execute('move_timeline_item', { from: '/orders/a.bru', to: '/orders/b.bru' });
+
+      expect(uidAt('/orders/b.bru')).toBe('moved');
+      expect(uidAt('/orders/a.bru')).toBeUndefined();
+      expect(execute('delete_pathless_timeline_entries')).toEqual([{ requestLogId: logId('req-2') }]);
+    });
+
+    it('lists the entries over the limit of an item and over the limit of all items', () => {
+      const excess = (max_per_item: number, max_total: number) => {
+        const ids = execute('list_excess_timeline_entries', { max_per_item, max_total }).map((row: any) => row.id);
+        return (database.db as any)._db
+          .prepare('SELECT request_uid FROM timeline_entries JOIN request_logs ON request_logs.id = request_log_id WHERE timeline_entries.id IN (SELECT value FROM json_each(?)) ORDER BY request_uid')
+          .all(JSON.stringify(ids))
+          .map((row: any) => row.request_uid);
+      };
+      addAt('a-1', '/a', 1, { item_uid: 'a' });
+      addAt('b-1', '/b', 2, { item_uid: 'b' });
+      addAt('a-2', '/a', 3, { item_uid: 'a' });
+      addAt('a-3', '/a', 3, { item_uid: 'a' });
+
+      expect(excess(3, 4)).toEqual([]);
+      expect(excess(2, 4)).toEqual(['a-1']);
+      expect(excess(3, 2)).toEqual(['a-1', 'b-1']);
+    });
+
+    it('needs sanitizing again once more of the exchange is stored', () => {
+      addAt('req-1', '/a', 1);
+      const unsanitized = () => execute('list_unsanitized_timeline_logs').map((row: any) => row.requestUid);
+      const sanitize = (columns: Record<string, unknown> = {}) => execute('sanitize_request_log', {
+        request_uid: 'req-1',
+        request_url: 'https://example.com',
+        request_headers_file_id: null,
+        request_body_file_id: null,
+        response_metadata_file_id: null,
+        response_headers_file_id: null,
+        response_body_file_id: null,
+        is_request_body_dropped: 0,
+        is_response_body_dropped: 0,
+        read_request_headers_file_id: null,
+        read_response_metadata_file_id: null,
+        sanitized_at: 5,
+        ...columns
+      }).changes;
+
+      expect(sanitize({ read_response_metadata_file_id: 9 })).toBe(0);
+      expect(unsanitized()).toEqual(['req-1']);
+      expect(sanitize()).toBe(1);
+      expect(unsanitized()).toEqual([]);
+
+      execute('update_request_log', { request_uid: 'req-1', response_status: 200, updated_at: 6 });
+      expect(unsanitized()).toEqual(['req-1']);
+    });
   });
 
   it('restores runner_responses when a build without the request logs opens the database', () => {

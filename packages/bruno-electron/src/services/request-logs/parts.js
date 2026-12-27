@@ -65,6 +65,7 @@ const fileIdsOf = (row) => [
 const rebuildRequest = (row, headers, body) => {
   const metadata = { url: row.requestUrl, method: row.requestMethod, timestamp: row.createdAt };
   const request = headers ? { ...metadata, headers } : metadata;
+  if (row.isRequestBodyDropped) return { ...request, data: null, dataBuffer: null, isBodyDropped: true };
   if (!body) return request;
 
   const dataBuffer = Buffer.from(body);
@@ -72,11 +73,12 @@ const rebuildRequest = (row, headers, body) => {
   return { ...request, data, dataBuffer: dataBuffer.toString('base64') };
 };
 
-const rebuildResponse = (metadata, headers, body, heldBackRequestUid) => {
+const rebuildResponse = (metadata, headers, body, { heldBackRequestUid, isBodyDropped }) => {
   if (!metadata) return null;
 
   const { disableParsingResponseJson, ...rest } = metadata;
   const response = headers ? { ...rest, headers } : rest;
+  if (isBodyDropped) return { ...response, data: null, dataBuffer: null, isBodyDropped: true };
   if (heldBackRequestUid) {
     return { ...response, data: null, dataBuffer: null, isBodyHeldBack: true, storedRequestUid: heldBackRequestUid };
   }
@@ -102,7 +104,10 @@ const read = async (row, { requestUid, maxPreviewSizeMB }) => {
 
   return {
     request: row.requestHeadersFileId ? rebuildRequest(row, readJson(requestHeaders), requestBody) : null,
-    response: rebuildResponse(readJson(responseMetadata), readJson(responseHeaders), body, isBodyHeldBack ? requestUid : null)
+    response: rebuildResponse(readJson(responseMetadata), readJson(responseHeaders), body, {
+      heldBackRequestUid: isBodyHeldBack ? requestUid : null,
+      isBodyDropped: Boolean(row.isResponseBodyDropped)
+    })
   };
 };
 
@@ -117,4 +122,4 @@ const saveResponseBody = async (row, filePath) => {
   }
 };
 
-module.exports = { writeRequest, writeResponse, fileIdsOf, read, saveResponseBody, remove };
+module.exports = { readJson, writeJson, writeAll, writeRequest, writeResponse, fileIdsOf, read, saveResponseBody, remove };

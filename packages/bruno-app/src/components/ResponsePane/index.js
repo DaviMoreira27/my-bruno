@@ -342,7 +342,7 @@ const ResponsePane = ({ item, collection }) => {
                 hasMoreStoredRows={hasMoreStoredTimeline}
                 loadMoreStoredRows={loadMoreStoredTimeline}
               />
-            ) : null
+            ) : isResponseTabActive ? <Placeholder /> : null
           ) : (
             <>{getTabPanel(focusedTab.responsePaneTab)}</>
           )}

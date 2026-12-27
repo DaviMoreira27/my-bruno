@@ -34,6 +34,7 @@ const Request = ({ collection, request, item, response }) => {
         headers={headers}
         item={item}
         type="request"
+        isBodyDropped={Boolean(request?.isBodyDropped)}
       />
     </>
   );

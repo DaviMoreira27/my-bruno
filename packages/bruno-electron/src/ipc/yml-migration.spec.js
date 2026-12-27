@@ -22,7 +22,8 @@ jest.mock('../store/bruno-config', () => ({
   clearBrunoConfig: jest.fn()
 }));
 jest.mock('../cache/requestUids', () => ({
-  clearRequestUidsForCollection: jest.fn()
+  clearRequestUidsForCollection: jest.fn(),
+  moveRequestUid: jest.fn()
 }));
 // The worker pool needs a built dist + worker threads; unit tests run the sync
 // equivalents instead — the conversion output is identical.
