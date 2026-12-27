@@ -1,6 +1,10 @@
 import styled from 'styled-components';
 
 const Wrapper = styled.div`
+  .attention-icon {
+    color: ${(props) => props.theme.colors.text.warning};
+  }
+
   .current-environment {
     border-radius: ${(props) => props.theme.border.radius.base};
     padding: 0.25rem 0.3rem 0.25rem 0.5rem;

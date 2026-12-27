@@ -492,4 +492,50 @@ describe('axios shim tests', () => {
       expect(result_data.responseData).toEqual({ error: 'Realm not found' });
     });
   });
+
+  describe('with a host that confirms requests', () => {
+    const url = 'https://api.example.com/users';
+    const run = async (script) => {
+      const promiseHandle = vm.unwrapResult(vm.evalCode(`(async () => { ${script} })()`));
+      vm.unwrapResult(await vm.resolvePromise(promiseHandle)).dispose();
+      promiseHandle.dispose();
+    };
+
+    it('describes every call form to the host and sends nothing it rejects', async () => {
+      const beforeSend = jest.fn().mockRejectedValue(new Error('refused'));
+      await addAxiosShimToContext(vm, { beforeSend });
+
+      await run(`
+        const calls = [
+          () => axios.post('${url}', { n: 1 }, { headers: { a: 'b' } }),
+          () => axios.delete('${url}', { headers: { a: 'b' } }),
+          () => axios('${url}', { method: 'put', data: 'x' }),
+          () => axios({ url: '${url}' })
+        ];
+        for (const call of calls) {
+          const message = await call().then(() => 'sent', (error) => error.message);
+          if (message !== 'refused') throw new Error(message);
+        }
+      `);
+
+      expect(beforeSend.mock.calls.map(([request]) => request)).toEqual([
+        expect.objectContaining({ method: 'post', headers: { a: 'b' }, body: { n: 1 } }),
+        expect.objectContaining({ method: 'delete', headers: { a: 'b' }, body: undefined }),
+        expect.objectContaining({ method: 'put', body: 'x' }),
+        expect.objectContaining({ headers: {}, body: undefined })
+      ]);
+      expect(axios).not.toHaveBeenCalled();
+      expect(axios.post).not.toHaveBeenCalled();
+      expect(axios.delete).not.toHaveBeenCalled();
+    });
+
+    it('sends what the host lets through', async () => {
+      await addAxiosShimToContext(vm, { beforeSend: jest.fn().mockResolvedValue() });
+      axios.post.mockResolvedValue({ status: 201, headers: {}, data: {} });
+
+      await run(`await axios.post('${url}', { n: 1 });`);
+
+      expect(axios.post).toHaveBeenCalledWith(url, { n: 1 });
+    });
+  });
 });

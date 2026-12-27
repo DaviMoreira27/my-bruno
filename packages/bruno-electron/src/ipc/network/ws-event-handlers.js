@@ -4,6 +4,7 @@ const { cloneDeep, each, get } = require('lodash');
 const interpolateVars = require('./interpolate-vars');
 const { preferencesUtil } = require('../../store/preferences');
 const { getCertsAndProxyConfig } = require('./cert-utils');
+const { isAttentionModeEnabled, confirmSend, confirmMessage, rememberConnection, NOT_CONFIRMED_MESSAGE } = require('../../utils/attention-mode');
 const {
   getEnvVars,
   getTreePathFromCollectionToItem,
@@ -316,6 +317,14 @@ const registerWsEventHandlers = (window) => {
           timestamp: Date.now()
         };
 
+        const confirmation = { kind: 'ws', method: 'connect', url: preparedRequest.url, headers: preparedRequest.headers };
+        const messagesToSend = connectOnly ? [] : preparedRequest.body.ws.filter((msg) => msg.content.length);
+        const body = messagesToSend.map((msg) => msg.content).join('\n');
+        if (!(await confirmSend(collection, { ...confirmation, body }))) {
+          return { success: false, error: NOT_CONFIRMED_MESSAGE };
+        }
+        rememberConnection(preparedRequest.uid, collection, { ...confirmation, method: 'message' });
+
         if (!connectOnly) {
           const hasMessages = preparedRequest.body.ws.some((msg) => msg.content.length);
           if (hasMessages) {
@@ -413,6 +422,14 @@ const registerWsEventHandlers = (window) => {
 
         const message = messages[selectedMessageIndex];
         if (message && message.content) {
+          const details = { kind: 'ws', method: 'message', url: preparedRequest.url, headers: preparedRequest.headers };
+          if (!(await confirmSend(collection, { ...details, body: message.content }))) {
+            return { success: false, error: NOT_CONFIRMED_MESSAGE };
+          }
+          // The socket may close while the user decides; a queued message would go out on the next connection
+          if (await isAttentionModeEnabled(collection) && wsClient.connectionStatus(preparedRequest.uid) === 'disconnected') {
+            return { success: false, error: 'Message not sent: the WebSocket connection was closed' };
+          }
           wsClient.queueMessage(preparedRequest.uid, collection.uid, message.content, message.type);
         }
 
@@ -425,8 +442,11 @@ const registerWsEventHandlers = (window) => {
   );
 
   // Send a message to an existing WebSocket connection
-  ipcMain.handle('renderer:ws:send-message', (event, requestId, collectionUid, message) => {
+  ipcMain.handle('renderer:ws:send-message', async (event, requestId, collectionUid, message) => {
     try {
+      if (!(await confirmMessage(requestId, message))) {
+        return { success: false, error: NOT_CONFIRMED_MESSAGE };
+      }
       wsClient.sendMessage(requestId, collectionUid, message);
       return { success: true };
     } catch (error) {

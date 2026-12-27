@@ -1,4 +1,5 @@
 const axios = require('axios');
+const { describeOutgoingRequest } = require('@usebruno/requests').scripting;
 const { cleanJson } = require('../../../../utils');
 const { marshallToVm } = require('../../utils');
 
@@ -28,12 +29,26 @@ const buildAxiosErrorData = (err) => {
   };
 };
 
-const addAxiosShimToContext = async (vm) => {
+// axios(config), axios(url, config), axios.get(url, config) and axios.post(url, data, config)
+const toRequestConfig = (method, args) => {
+  if (!method) return typeof args[0] === 'string' ? { ...args[1], url: args[0] } : args[0];
+
+  const [url, ...rest] = args;
+  const hasBody = ['post', 'put', 'patch'].includes(method);
+  return hasBody ? { ...rest[1], method, url, data: rest[0] } : { ...rest[0], method, url };
+};
+
+const addAxiosShimToContext = async (vm, { beforeSend } = {}) => {
+  const confirm = async (method, args) => {
+    if (beforeSend) await beforeSend(describeOutgoingRequest(toRequestConfig(method, args)));
+  };
+
   methods?.forEach((method) => {
     const axiosHandle = vm.newFunction(method, (...args) => {
       const nativeArgs = args.map(vm.dump);
       const promise = vm.newPromise();
-      axios[method](...nativeArgs)
+      confirm(method, nativeArgs)
+        .then(() => axios[method](...nativeArgs))
         .then((response) => {
           const { status, headers, data } = response || {};
           promise.resolve(marshallToVm(cleanJson({ status, headers, data }), vm));
@@ -50,7 +65,8 @@ const addAxiosShimToContext = async (vm) => {
   const axiosHandle = vm.newFunction('axios', (...args) => {
     const nativeArgs = args.map(vm.dump);
     const promise = vm.newPromise();
-    axios(...nativeArgs)
+    confirm(null, nativeArgs)
+      .then(() => axios(...nativeArgs))
       .then((response) => {
         const { status, headers, data } = response || {};
         promise.resolve(marshallToVm(cleanJson({ status, headers, data }), vm));

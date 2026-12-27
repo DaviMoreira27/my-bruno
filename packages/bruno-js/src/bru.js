@@ -197,6 +197,9 @@ class Bru {
     this._currentScope = null;
     /** @internal */
     this.scriptedRequestEntries = [];
+    // Lets the other HTTP clients a script can reach ask the host before sending, as sendRequest does
+    /** @internal */
+    this._beforeSend = certsAndProxyConfig?.beforeSend;
     /**
      * Send an HTTP request from the script and wait for the response.
      *

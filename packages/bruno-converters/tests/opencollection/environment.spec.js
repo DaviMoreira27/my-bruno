@@ -166,3 +166,13 @@ describe('OpenCollection environment round-trip — inheritance', () => {
     expect(toOpenCollectionEnvironments([env])[0]).not.toHaveProperty('extends');
   });
 });
+
+describe('the Attention Mode variable', () => {
+  it('survives an export and an import as a disabled variable', () => {
+    const variable = { name: '__bruno_attention_mode', value: 'true', type: 'text', enabled: false, secret: false };
+    const [ocEnv] = toOpenCollectionEnvironments([{ uid: 'e', name: 'production', variables: [{ uid: 'v', ...variable }] }]);
+
+    expect(ocEnv.variables).toEqual([{ name: '__bruno_attention_mode', value: 'true', disabled: true }]);
+    expect(fromOpenCollectionEnvironments([ocEnv])[0].variables[0]).toMatchObject(variable);
+  });
+});

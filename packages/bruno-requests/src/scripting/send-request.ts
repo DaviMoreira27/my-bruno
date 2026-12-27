@@ -1,4 +1,4 @@
-import { AxiosRequestConfig, AxiosResponse } from 'axios';
+import axios, { AxiosRequestConfig, AxiosResponse } from 'axios';
 import { makeAxiosInstance } from '../network';
 import { getSentHeaders } from '../network/sent-headers';
 import { getHttpHttpsAgents } from '../utils/http-https-agents';
@@ -16,6 +16,28 @@ type T_SendRequestCallback = (error: any, response: any) => void;
 type SendRequestConfig = Omit<GetHttpHttpsAgentsParams, 'requestUrl'> & {
   /** HTTP version mode (auto | http1 | http2); when http2-capable, the custom transport is attached. */
   httpVersion?: HttpVersionMode;
+  /** Lets the host veto a send by rejecting. Awaited right before the request leaves. */
+  beforeSend?: BeforeSend;
+};
+
+type OutgoingRequest = {
+  kind: string;
+  method: string | undefined;
+  url: string | undefined;
+  headers: Record<string, any>;
+  body: any;
+};
+
+type BeforeSend = (request: OutgoingRequest) => Promise<void>;
+
+/** Describes what axios will send for a script's config, including the parts it only adds while sending. */
+const describeOutgoingRequest = (config: AxiosRequestConfig): OutgoingRequest => {
+  const headers = toPlainHeaders(config.headers);
+  if (config.auth) {
+    const { username = '', password = '' } = config.auth;
+    headers.Authorization = `Basic ${Buffer.from(`${username}:${password}`).toString('base64')}`;
+  }
+  return { kind: 'script', method: config.method, url: axios.getUri(config), headers, body: config.data };
 };
 
 type SendRequestEntry = {
@@ -216,9 +238,13 @@ const createSendRequest = (config?: SendRequestConfig, options?: SendRequestOpti
     }
 
     const axiosInstance = makeAxiosInstance();
-    const startedAt = Date.now();
+    let startedAt = Date.now();
 
     const send = async () => {
+      if (config?.beforeSend) {
+        await config.beforeSend(describeOutgoingRequest(normalizedConfig));
+        startedAt = Date.now();
+      }
       if (config?.httpVersion && canUseHttp2(config.httpVersion)) {
         await applyHttp2Transport({ config: normalizedConfig as any, mode: config.httpVersion });
       }
@@ -267,5 +293,5 @@ const createSendRequest = (config?: SendRequestConfig, options?: SendRequestOpti
 const sendRequest = createSendRequest();
 
 export default sendRequest;
-export { createSendRequest, buildScriptedEntry };
-export type { SendRequestConfig, SendRequestEntry, SendRequestOptions, BuildScriptedEntryArgs };
+export { createSendRequest, buildScriptedEntry, describeOutgoingRequest };
+export type { BeforeSend, SendRequestConfig, SendRequestEntry, SendRequestOptions, BuildScriptedEntryArgs };

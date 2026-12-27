@@ -1,4 +1,4 @@
-import { parseQueryParams, buildQueryString as stringifyQueryParams, getDataTypeFromValue, parseValueByDataType, resolveEnvironmentInheritance } from '@usebruno/common/utils';
+import { parseQueryParams, buildQueryString as stringifyQueryParams, getDataTypeFromValue, keepAttentionMode, parseValueByDataType, resolveEnvironmentInheritance } from '@usebruno/common/utils';
 import { uuid } from 'utils/common';
 import { find, map, concat, filter, each, cloneDeep, get, set, unset, pick, isEqual, isEmpty } from 'lodash';
 import { createSlice, current } from '@reduxjs/toolkit';
@@ -647,7 +647,7 @@ export const collectionsSlice = createSlice({
             });
             collection._scriptEnvBaseline = baseline;
 
-            activeEnvironment.variables = cloneDeep(draft.variables);
+            activeEnvironment.variables = keepAttentionMode(cloneDeep(draft.variables), activeEnvironment.variables);
             collection.environmentsDraft = null;
           }
 

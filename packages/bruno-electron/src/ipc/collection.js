@@ -21,7 +21,7 @@ const {
   DEFAULT_COLLECTION_FORMAT
 } = require('@usebruno/filestore');
 const { utils } = require('@usebruno/common');
-const { resolveEnvironmentInheritance, getFilenameWithFormat } = require('@usebruno/common/utils');
+const { resolveEnvironmentInheritance, getFilenameWithFormat, keepAttentionMode, setAttentionMode } = require('@usebruno/common/utils');
 const brunoConverters = require('@usebruno/converters');
 const { postmanToBruno } = brunoConverters;
 const { cookiesStore } = require('../store/cookies');
@@ -88,6 +88,7 @@ const { REQUEST_TYPES } = require('../utils/constants');
 const { cancelOAuth2AuthorizationRequest, isOauth2AuthorizationRequestInProgress } = require('../utils/oauth2-protocol-handler');
 const { findUniqueFolderName } = require('../utils/collection-import');
 const { renameEnvironmentExtendsReferences } = require('../utils/environments');
+const { createBeforeSend } = require('../utils/attention-mode');
 const { saveSpecAndUpdateMetadata, cleanupSpecFilesForCollection } = require('./openapi-sync');
 const { approveOpenApiSyncSource } = require('./openapi-sync-sources');
 const { recordRecentCollectionsOpened, recordRecentCollectionRemoved, removeGoneRecentCollections, updateRecentCollectionPath, updateRecentCollectionName } = require('../app/recent-collections');
@@ -191,6 +192,15 @@ const resolveEnvironmentFilePath = (collectionPathname, environmentName, format)
   }
 
   return envFilePath;
+};
+
+// A file that cannot be parsed has nothing to keep: saving over it repairs it
+const readSavedVariables = async (content, format) => {
+  try {
+    return (await parseEnvironment(content, { format })).variables;
+  } catch {
+    return [];
+  }
 };
 
 const registerRendererEventHandlers = (mainWindow, watcher) => {
@@ -333,6 +343,8 @@ const registerRendererEventHandlers = (mainWindow, watcher) => {
       brunoConfig.size = size;
       brunoConfig.filesCount = filesCount;
 
+      collectionSecurityStore.copyAttentionMode(previousPath, dirPath);
+
       mainWindow.webContents.send('main:collection-opened', dirPath, uid, brunoConfig);
       ipcMain.emit('main:collection-opened', mainWindow, dirPath, uid, brunoConfig);
       recordRecentCollectionsOpened([{ path: dirPath, name: brunoConfig.name }]);
@@ -444,6 +456,8 @@ const registerRendererEventHandlers = (mainWindow, watcher) => {
       } catch (error) {
         console.error('Error cleaning up old workspace.yml entry after move:', error);
       }
+
+      collectionSecurityStore.copyAttentionMode(collectionPath, newPath);
 
       // update the recently opened collections store to point at the new location
       try {
@@ -826,8 +840,10 @@ const registerRendererEventHandlers = (mainWindow, watcher) => {
           environmentSecretsStore.storeEnvSecrets(collectionPathname, environment);
         }
 
-        const content = await stringifyEnvironment(environment, { format });
         const existing = fs.readFileSync(envFilePath, 'utf8');
+        // The renderer's copy can be older than a mark that came from the disk, e.g. with a git pull
+        const variables = keepAttentionMode(environment.variables, await readSavedVariables(existing, format));
+        const content = await stringifyEnvironment({ ...environment, variables }, { format });
         if (content === existing) return; // skip write if content unchanged
         await writeFile(envFilePath, content);
       });
@@ -1007,6 +1023,19 @@ const registerRendererEventHandlers = (mainWindow, watcher) => {
     } catch (error) {
       return Promise.reject(error);
     }
+  });
+
+  // mark or unmark the environment for Attention Mode
+  ipcMain.handle('renderer:save-environment-attention-mode', async (event, collectionPathname, environmentName, isEnabled) => {
+    const format = getCollectionFormat(collectionPathname);
+    const envFilePath = resolveEnvironmentFilePath(collectionPathname, environmentName, format);
+
+    await withFileLock(envFilePath, async () => {
+      const environment = await parseEnvironment(fs.readFileSync(envFilePath, 'utf8'), { format });
+      environment.name = environmentName;
+      environment.variables = setAttentionMode(environment.variables, isEnabled === true);
+      await writeFile(envFilePath, stringifyEnvironment(environment, { format }));
+    });
   });
 
   // update environment color
@@ -2059,7 +2088,8 @@ const registerRendererEventHandlers = (mainWindow, watcher) => {
   ipcMain.handle('renderer:save-collection-security-config', async (event, collectionPath, securityConfig) => {
     try {
       collectionSecurityStore.setSecurityConfigForCollection(collectionPath, {
-        jsSandboxMode: securityConfig.jsSandboxMode
+        jsSandboxMode: securityConfig.jsSandboxMode,
+        attentionMode: securityConfig.attentionMode
       });
     } catch (error) {
       return Promise.reject(error);
@@ -2191,7 +2221,8 @@ const registerRendererEventHandlers = (mainWindow, watcher) => {
             return await getOAuth2TokenUsingImplicitGrant({
               request: requestCopy,
               collectionUid,
-              forceFetch: true
+              forceFetch: true,
+              beforeSend: createBeforeSend(collection, requestCopy)
             });
 
           default:

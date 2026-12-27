@@ -1075,3 +1075,24 @@ describe('persistVariableUpdates — disk error resilience', () => {
     expect(thrown.code).toBe('EACCES');
   });
 });
+
+describe('persistVariableUpdates — the Attention Mode variable', () => {
+  const persist = (name, content, envVariables) => {
+    const filePath = writeFile(name, content);
+    persistVariableUpdates({ envVariables }, { envFile: { path: filePath, format: path.extname(name).slice(1) } });
+    return fs.readFileSync(filePath, 'utf8');
+  };
+
+  it('keeps it disabled when a script updates another variable', () => {
+    const written = persist('dev.bru', 'vars {\n  ~__bruno_attention_mode: true\n  host: old\n}\n', { host: 'new', __name__: 'dev' });
+    expect(written).toBe('vars {\n  ~__bruno_attention_mode: true\n  host: new\n}\n');
+  });
+
+  it.each([
+    ['dev.bru', 'vars {\n  __bruno_attention_mode: true\n  host: x\n}\n'],
+    ['dev.yml', 'name: dev\nvariables:\n  - name: __bruno_attention_mode\n    value: "true"\n  - name: host\n    value: x\n']
+  ])('is not removed or turned off by a script when it was enabled in %s', (name, content) => {
+    expect(persist(name, content, { host: 'x', __name__: 'dev' })).toBe(content);
+    expect(persist(name, content, { host: 'x', __bruno_attention_mode: 'false', __name__: 'dev' })).toBe(content);
+  });
+});

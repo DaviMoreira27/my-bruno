@@ -1,7 +1,7 @@
 import React, { useMemo, useState, useRef, forwardRef } from 'react';
 import find from 'lodash/find';
 import Popover from 'ui/Popover';
-import { IconWorld, IconDatabase, IconCaretDown } from '@tabler/icons';
+import { IconWorld, IconDatabase, IconCaretDown, IconAlertTriangle } from '@tabler/icons';
 import { useSelector, useDispatch } from 'react-redux';
 import { addTab } from 'providers/ReduxStore/slices/tabs';
 import { getWorkspaceTab } from 'utils/tabs';
@@ -15,6 +15,7 @@ import CreateGlobalEnvironment from 'components/WorkspaceHome/WorkspaceEnvironme
 import Tooltip from 'ui/Tooltip';
 import StyledWrapper from './StyledWrapper';
 import { getEnvBackgroundColor } from 'utils/environments';
+import { getAttentionMode } from 'utils/attention-mode';
 
 const TABS = [
   { id: 'collection', label: 'Collection', icon: <IconDatabase size={16} strokeWidth={1.5} /> },
@@ -68,7 +69,7 @@ const calculateDropdownWidth = (environments, globalEnvironments) => {
 /**
  * Displays a single environment with icon, name, and optional color styling
  */
-const EnvironmentBadge = ({ environment, icon: Icon }) => {
+const EnvironmentBadge = ({ environment, icon: Icon, isAttentionMode = false }) => {
   if (!environment) return null;
 
   const colorStyle = environment.color ? { color: environment.color } : {};
@@ -86,6 +87,16 @@ const EnvironmentBadge = ({ environment, icon: Icon }) => {
           {environment.name}
         </span>
       </Tooltip>
+      {isAttentionMode && (
+        <Tooltip content="Attention Mode: every request asks for confirmation" place="bottom">
+          <IconAlertTriangle
+            size={14}
+            strokeWidth={2}
+            className="attention-icon ml-1"
+            data-testid="env-selector-attention-indicator"
+          />
+        </Tooltip>
+      )}
     </>
   );
 };
@@ -93,7 +104,7 @@ const EnvironmentBadge = ({ environment, icon: Icon }) => {
 /**
  * Dropdown trigger component showing active environments
  */
-const DropdownTrigger = forwardRef(({ collectionEnv, globalEnv }, ref) => {
+const DropdownTrigger = forwardRef(({ collectionEnv, globalEnv, isAttentionMode }, ref) => {
   const hasAnyEnv = collectionEnv || globalEnv;
 
   // Empty state - no environments selected
@@ -120,7 +131,7 @@ const DropdownTrigger = forwardRef(({ collectionEnv, globalEnv }, ref) => {
         data-testid="environment-selector-trigger"
       >
         <div className="flex items-center" style={getEnvBadgeStyle(collectionEnv, 'left', false)}>
-          <EnvironmentBadge environment={collectionEnv} icon={IconDatabase} />
+          <EnvironmentBadge environment={collectionEnv} icon={IconDatabase} isAttentionMode={isAttentionMode} />
           <IconCaretDown className="caret flex items-center justify-center" size={12} strokeWidth={2} />
         </div>
       </div>
@@ -154,7 +165,7 @@ const DropdownTrigger = forwardRef(({ collectionEnv, globalEnv }, ref) => {
     >
       {/* Collection Environment Section */}
       <div className="flex items-center" style={getEnvBadgeStyle(collectionEnv, 'left', true)}>
-        <EnvironmentBadge environment={collectionEnv} icon={IconDatabase} />
+        <EnvironmentBadge environment={collectionEnv} icon={IconDatabase} isAttentionMode={isAttentionMode} />
       </div>
 
       {/* Separator */}
@@ -273,7 +284,13 @@ const EnvironmentSelector = ({ collection, isWorkspace = false }) => {
         <Popover
           onCreate={(ref) => (dropdownTippyRef.current = ref)}
           onHidden={() => setSearchText('')}
-          icon={<DropdownTrigger collectionEnv={activeCollectionEnvironment} globalEnv={activeGlobalEnvironment} />}
+          icon={(
+            <DropdownTrigger
+              collectionEnv={activeCollectionEnvironment}
+              globalEnv={activeGlobalEnvironment}
+              isAttentionMode={Boolean(getAttentionMode(collection).environmentName)}
+            />
+          )}
           placement="bottom-end"
           popperOptions={{ strategy: 'fixed' }}
         >
@@ -311,6 +328,7 @@ const EnvironmentSelector = ({ collection, isWorkspace = false }) => {
               searchText={searchText}
               setSearchText={setSearchText}
               environments={activeTab === 'collection' ? environments : globalEnvironments}
+              isAttentionModeSupported={activeTab === 'collection'}
               activeEnvironmentUid={activeTab === 'collection' ? activeEnvironmentUid : activeGlobalEnvironmentUid}
               description={description}
               onEnvironmentSelect={handleEnvironmentSelect}

@@ -28,6 +28,7 @@ const {
 const prepareGqlIntrospectionRequest = require('./prepare-gql-introspection-request');
 const { prepareRequest } = require('./prepare-request');
 const interpolateVars = require('./interpolate-vars');
+const { assertConfirmed, NOT_CONFIRMED_MESSAGE } = require('../../utils/attention-mode');
 const { applyCollectionVarsToCollectionRoot } = require('./apply-collection-vars');
 const { makeAxiosInstance, completeOpenHop } = require('./axios-instance');
 const { refreshExplicitHeaderNames } = require('@usebruno/common');
@@ -122,6 +123,14 @@ const promisifyStream = async (stream, abortController, closeOnFirst) => {
   });
 };
 
+// These are signed or negotiated inside the HTTP client, after the request is confirmed
+const getAuthAppliedOnSend = (request) => {
+  if (request.ntlmConfig) return 'NTLM';
+  if (request.awsv4config) return 'AWS Signature v4';
+  if (request.digestConfig) return 'Digest';
+  if (request.edgeGridConfig) return 'Akamai EdgeGrid';
+};
+
 const configureRequest = async (
   collectionUid,
   collection,
@@ -196,6 +205,8 @@ const configureRequest = async (
     forwardAuthorizationHeader,
     httpVersionMode
   });
+
+  request.__brunoAuthOnSend = getAuthAppliedOnSend(request);
 
   if (request.ntlmConfig) {
     const ntlmInstance = NtlmClient(request.ntlmConfig, {});
@@ -289,7 +300,7 @@ const configureRequest = async (
         break;
       case 'implicit':
         interpolateVars(requestCopy, envVars, runtimeVariables, processEnvVars, promptVariables);
-        ({ credentials, url: oauth2Url, credentialsId, debugInfo } = await getOAuth2TokenUsingImplicitGrant({ request: requestCopy, collectionUid }));
+        ({ credentials, url: oauth2Url, credentialsId, debugInfo } = await getOAuth2TokenUsingImplicitGrant({ request: requestCopy, collectionUid, beforeSend: certsAndProxyConfig.beforeSend }));
         request.oauth2Credentials = { credentials, url: oauth2Url, collectionUid, credentialsId, debugInfo, folderUid: request.oauth2Credentials?.folderUid };
         {
           const tokenValue = tokenSource === 'id_token' ? credentials?.id_token : credentials?.access_token;
@@ -470,6 +481,7 @@ const fetchGqlSchemaHandler = async (event, endpoint, environment, _request, col
       collection.globalEnvironmentVariables
     );
 
+    await assertConfirmed(collection, { method: request.method, url: request.url, headers: request.headers, body: request.data, authNote: request.__brunoAuthOnSend });
     const response = await axiosInstance(refreshExplicitHeaderNames(request));
 
     return {
@@ -1101,6 +1113,16 @@ const registerNetworkIpc = (mainWindow) => {
         timestamp: Date.now()
       };
 
+      await assertConfirmed(collection, {
+        method: requestSent.method,
+        url: requestSent.url,
+        headers: requestSent.headers,
+        body: requestDataBuffer?.toString(),
+        authNote: request.__brunoAuthOnSend,
+        signal: request.signal
+      });
+      requestSent.timestamp = Date.now();
+
       if (!runInBackground) {
         logRequestSent({ requestUid: requestLogUid, item, workspaceUid, collectionUid, request: requestSent, collectionEnvironment: environment, globalEnvironment: collection.globalEnvironment, createdAt: Date.now() });
       }
@@ -1425,6 +1447,17 @@ const registerNetworkIpc = (mainWindow) => {
       return result;
     } catch (error) {
       deleteCancelToken(cancelTokenUid);
+
+      if (axios.isCancel(error)) {
+        const cancelledResponse = {
+          statusText: 'REQUEST_CANCELLED',
+          isCancel: true,
+          error: 'REQUEST_CANCELLED'
+        };
+        logRequestFinished(cancelledResponse);
+        return cancelledResponse;
+      }
+
       // A failed authorization has no credentials for `main:credentials-update`, but the hops it made
       // before failing explain the failure, so they still reach the timeline.
       if (request.oauth2 && error?.debugInfo) {
@@ -1872,6 +1905,8 @@ const registerNetworkIpc = (mainWindow) => {
 
           const request = await prepareRequest(item, collection, abortController);
           request.__bruno__executionMode = 'runner';
+          // Lets a stopped run take back what scripts and OAuth2 are waiting to have confirmed
+          request.signal = abortController.signal;
 
           const promptVars = await extractPromptVariablesForRequest({ request, collection, envVars, runtimeVariables, processEnvVars });
 
@@ -2069,6 +2104,16 @@ const registerNetworkIpc = (mainWindow) => {
                 requestOauth2Credentials: request.oauth2Credentials
               });
             }
+
+            // Read again: OAuth 1.0 may have written its parameters to the body
+            await assertConfirmed(collection, {
+              method: request.method,
+              url: request.url,
+              headers: request.headers,
+              body: parseDataFromRequest(request).dataBuffer?.toString(),
+              authNote: request.__brunoAuthOnSend,
+              signal: request.signal
+            });
 
             let response, responseTime;
             try {
@@ -2315,6 +2360,23 @@ const registerNetworkIpc = (mainWindow) => {
               mainWindow.webContents.send('main:cookies-update', safeParseJSON(safeStringifyJSON(domainsWithCookiesTest)));
             }
           } catch (error) {
+            if (error?.isNotConfirmed) {
+              mainWindow.webContents.send('main:run-folder-event', {
+                type: 'runner-request-skipped',
+                error: NOT_CONFIRMED_MESSAGE,
+                responseReceived: {
+                  status: 'skipped',
+                  statusText: NOT_CONFIRMED_MESSAGE,
+                  data: null,
+                  responseTime: 0,
+                  headers: null
+                },
+                ...eventData
+              });
+              currentRequestIndex++;
+              continue;
+            }
+
             // The hops made before a failed authorization explain the failure.
             if (request.oauth2 && error?.debugInfo) {
               mainWindow.webContents.send('main:run-folder-event', {

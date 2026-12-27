@@ -117,6 +117,54 @@ describe('createSendRequest', () => {
     mockMakeAxiosInstance.mockReturnValue(mockAxios);
   });
 
+  describe('beforeSend', () => {
+    const createWith = (beforeSend: jest.Mock, onComplete?: jest.Mock) => {
+      mockGetHttpHttpsAgents.mockResolvedValue({ httpAgent: null, httpsAgent: null });
+      return createSendRequest({ beforeSend } as any, { onComplete });
+    };
+
+    test('describes the request as axios will send it', async () => {
+      const beforeSend = jest.fn().mockResolvedValue(undefined);
+      mockAxios.mockResolvedValue({ status: 200 });
+
+      await createWith(beforeSend)({
+        method: 'POST',
+        baseURL: 'https://example.com',
+        url: '/users',
+        params: { page: 2 },
+        auth: { username: 'u', password: 'p' },
+        headers: { a: 'b' },
+        data: 'body'
+      });
+
+      expect(beforeSend).toHaveBeenCalledWith({
+        kind: 'script',
+        method: 'POST',
+        url: 'https://example.com/users?page=2',
+        headers: { a: 'b', Authorization: 'Basic dTpw' },
+        body: 'body'
+      });
+      expect(mockAxios).toHaveBeenCalledTimes(1);
+    });
+
+    test('a veto rejects, is recorded and sends nothing', async () => {
+      const onComplete = jest.fn();
+      const send = createWith(jest.fn().mockRejectedValue(new Error('refused')), onComplete);
+
+      await expect(send('https://example.com')).rejects.toThrow('refused');
+      expect(onComplete).toHaveBeenCalledWith(expect.objectContaining({ response: null, error: expect.objectContaining({ message: 'refused' }) }));
+      expect(mockAxios).not.toHaveBeenCalled();
+    });
+
+    test('a veto reaches the callback', async () => {
+      const callback = jest.fn();
+      await createWith(jest.fn().mockRejectedValue(new Error('refused')))('https://example.com', callback);
+
+      expect(callback).toHaveBeenCalledWith(expect.objectContaining({ message: 'refused' }), null);
+      expect(mockAxios).not.toHaveBeenCalled();
+    });
+  });
+
   test('should apply agents from config', async () => {
     const mockHttpAgent = { name: 'httpAgent' };
     const mockHttpsAgent = { name: 'httpsAgent' };

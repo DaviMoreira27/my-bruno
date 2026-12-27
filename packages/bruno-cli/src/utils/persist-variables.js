@@ -1,7 +1,7 @@
 const fs = require('fs');
 const { isEqual } = require('lodash');
 const { stringifyEnvironment, stringifyCollection, parseEnvironment } = require('@usebruno/filestore');
-const { getDataTypeFromValue } = require('@usebruno/common').utils;
+const { getDataTypeFromValue, keepAttentionMode } = require('@usebruno/common').utils;
 const { parseEnvironmentJson } = require('./environment');
 
 /**
@@ -404,7 +404,7 @@ const persistEnvFile = (envFile, scriptVars, options = {}) => {
     const rawVariables = Array.isArray(parsed.variables) ? parsed.variables.filter(Boolean) : [];
     const mergedVars = mergeScriptVarsIntoEnvList(rawVariables, scriptVars, mergeOptions);
     // Spread preserves any top-level fields the user has beyond `variables` (name, metadata, etc.).
-    const next = { ...parsed, variables: mergedVars };
+    const next = { ...parsed, variables: keepAttentionMode(mergedVars, rawVariables) };
     const content = JSON.stringify(next, null, 2) + '\n';
     writeIfChanged(filePath, content, existingRaw);
     return;
@@ -415,7 +415,7 @@ const persistEnvFile = (envFile, scriptVars, options = {}) => {
   const sourceForParse = format === 'bru' ? existingRaw.replace(/\r\n/g, '\n') : existingRaw;
   const parsed = parseEnvironment(sourceForParse, { format });
   const mergedVars = mergeScriptVarsIntoEnvList(parsed.variables || [], scriptVars, mergeOptions);
-  const next = { ...parsed, variables: mergedVars };
+  const next = { ...parsed, variables: keepAttentionMode(mergedVars, parsed.variables) };
   const content = stringifyEnvironment(next, { format });
   writeIfChanged(filePath, content, existingRaw);
 };

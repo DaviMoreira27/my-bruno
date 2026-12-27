@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { useDispatch } from 'react-redux';
 import toast from 'react-hot-toast';
-import { IconShieldCheck, IconCode } from '@tabler/icons';
+import { IconShieldCheck, IconCode, IconAlertTriangle } from '@tabler/icons';
 import Popover from 'ui/Popover';
+import { describeEnvironment, getAttentionMode } from 'utils/attention-mode';
 import { saveCollectionSecurityConfig } from 'providers/ReduxStore/slices/collections/actions';
 import StyledWrapper from './StyledWrapper';
 import Tooltip from 'ui/Tooltip';
@@ -33,6 +34,19 @@ const JsSandboxMode = ({ collection }) => {
   useEffect(() => {
     setSelectedMode(collection?.securityConfig?.jsSandboxMode || 'safe');
   }, [collection?.securityConfig?.jsSandboxMode]);
+
+  const attentionMode = getAttentionMode(collection);
+  const sandboxLabel = selectedMode === 'developer' ? 'Developer Mode' : 'Safe Mode';
+  const attentionLabel = attentionMode.environmentName
+    ? `Attention Mode (environment: ${attentionMode.environmentName})`
+    : 'Attention Mode';
+
+  const toggleAttentionMode = () => {
+    dispatch(saveCollectionSecurityConfig(collection.uid, { attentionMode: !attentionMode.isCollectionEnabled })).catch((err) => {
+      console.error(err);
+      toast.error('Failed to update Attention Mode');
+    });
+  };
 
   const onDropdownCreate = (instance) => {
     dropdownRef.current = instance;
@@ -105,9 +119,12 @@ const JsSandboxMode = ({ collection }) => {
 
   const triggerIcon = (
     <div>
-      <Tooltip content={`${selectedMode === 'developer' ? 'Developer Mode' : 'Safe Mode'}`} place="bottom">
-        <div className={`sandbox-icon ${selectedMode === 'developer' ? 'developer-mode' : 'safe-mode'}`} data-testid="sandbox-mode-selector">
+      <Tooltip content={attentionMode.isEnabled ? `${sandboxLabel} · ${attentionLabel}` : sandboxLabel} place="bottom">
+        <div className={`sandbox-icon ${selectedMode === 'developer' ? 'developer-mode' : 'safe-mode'} ${attentionMode.isEnabled ? 'with-attention' : ''}`} data-testid="sandbox-mode-selector">
           {selectedMode === 'developer' ? <IconCode size={14} strokeWidth={2} /> : <IconShieldCheck size={14} strokeWidth={2} />}
+          {attentionMode.isEnabled && (
+            <IconAlertTriangle className="attention-icon" size={14} strokeWidth={2} data-testid="attention-mode-indicator" />
+          )}
         </div>
       </Tooltip>
     </div>
@@ -119,6 +136,30 @@ const JsSandboxMode = ({ collection }) => {
         <div className="sandbox-dropdown">
           <div className="sandbox-header">JavaScript Sandbox</div>
           {SANDBOX_OPTIONS.map(renderOption)}
+          <div className="sandbox-header">Before sending</div>
+          <label className="sandbox-option attention-mode">
+            <div className="dropdown-label">
+              <div className="sandbox-option-title">
+                <input
+                  type="checkbox"
+                  checked={attentionMode.isCollectionEnabled}
+                  onChange={toggleAttentionMode}
+                  data-testid="attention-mode-toggle"
+                />
+                <IconAlertTriangle size={24} strokeWidth={1.5} />
+                Attention Mode
+              </div>
+              <div className="sandbox-option-description">
+                Shows the URL, headers and body of every request and sends it only after you type "confirmar".
+                In Developer Mode, requests a script makes with its own HTTP library are not covered.
+              </div>
+              {attentionMode.environmentName && (
+                <div className="attention-reason" data-testid="attention-mode-environment-reason">
+                  On because of the environment {describeEnvironment(attentionMode.environmentName, attentionMode.markedBy)}.
+                </div>
+              )}
+            </div>
+          </label>
         </div>
       </Popover>
     </StyledWrapper>

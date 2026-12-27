@@ -4,7 +4,8 @@ import {
   getDataTypeFromValue,
   parseValueByDataType,
   resolveEnvironmentInheritance,
-  toDisplayString
+  toDisplayString,
+  withoutAttentionModeVariable
 } from '@usebruno/common/utils';
 import {
   findEnvironmentInCollection,
@@ -81,7 +82,7 @@ const winningVariables = (variables) => {
 
 const environmentRows = (environments, environment) => {
   const { variables } = resolveEnvironmentInheritance({ environments, targetEnvironment: environment, merge: true });
-  return enabledRows(winningVariables(variables))
+  return enabledRows(winningVariables(withoutAttentionModeVariable(variables)))
     .map((row) => (row.variable.inheritedFrom ? { ...row, readOnly: true } : row));
 };
 

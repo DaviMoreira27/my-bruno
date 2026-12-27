@@ -655,3 +655,16 @@ describe('scriptEnvironmentUpdateEvent — draft-aware merge', () => {
     });
   });
 });
+
+describe('scriptEnvironmentUpdateEvent — the Attention Mode variable', () => {
+  test('is kept when an unsaved draft, which does not have it, is applied', () => {
+    const mark = makeVar('__bruno_attention_mode', 'true', false);
+    let state = makeInitialState([mark, makeVar('HOST', 'saved')], {
+      draft: { environmentUid: ENV_UID, variables: [makeVar('HOST', 'draft')] }
+    });
+
+    state = reducer(state, scriptEvent({ HOST: 'saved', __name__: 'Test' }));
+
+    expect(getEnv(state).variables).toEqual([mark, makeVar('HOST', 'draft')]);
+  });
+});

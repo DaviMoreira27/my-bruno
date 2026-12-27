@@ -4,6 +4,7 @@ jest.mock('nanoid', () => ({
 }));
 
 import importBrunoEnvironment from './bruno-environment';
+import { exportBrunoEnvironment } from 'utils/exporters/bruno-environment';
 
 const parsedFile = (content, fileName = 'env.json') => ({ content, fileName });
 
@@ -264,5 +265,21 @@ describe('importBrunoEnvironment — environment colour', () => {
       ['staging', undefined],
       ['prod', 'red']
     ]);
+  });
+});
+
+describe('importBrunoEnvironment — the Attention Mode variable', () => {
+  it('survives an export and an import as a disabled variable', async () => {
+    const invoke = jest.fn();
+    window.ipcRenderer = { invoke };
+    const variable = { name: '__bruno_attention_mode', value: 'true', type: 'text', enabled: false, secret: false };
+    await exportBrunoEnvironment({ environments: [{ name: 'production', variables: [{ uid: 'v', ...variable }] }], environmentType: 'collection' });
+
+    const [exported] = invoke.mock.calls[0][1].environments;
+    expect(exported.variables).toEqual([variable]);
+
+    const { valid: [imported], invalid } = importBrunoEnvironment([parsedFile(JSON.parse(JSON.stringify(exported)))]);
+    expect(invalid).toEqual([]);
+    expect(imported.variables[0]).toMatchObject(variable);
   });
 });
